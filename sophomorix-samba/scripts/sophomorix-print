@@ -356,8 +356,8 @@ if ($template ne ""){
     $template_path_abs=$template_path_abs.$template_num."-template.tex";
 }
 
-# test existance of template file
-if (not -f $template_path_abs){
+# test existance of template file, a csv export does not use it
+if ($command ne "none" and not -f $template_path_abs){
     print "\nERROR: Template does not exist: $template_path_abs\n\n";
     exit 88;
 }
@@ -422,7 +422,7 @@ if ($class eq "" and $user eq "" and not defined $back_in_time){
         &create_csv_files($ref_printlist);
     }
 
-    &latex_from_template_and_datablock();
+    &latex_from_template_and_datablock() if $command ne "none";
 
     &close_output_files($output_file_basename);
     &build_results; 
@@ -460,7 +460,7 @@ if ($class eq "" and $user eq "" and not defined $back_in_time){
         $latex_datablock=&latex_datablock_from_list($class_item,$ref_printlist);
         &create_csv_files($ref_printlist);
     }
-    &latex_from_template_and_datablock();
+    &latex_from_template_and_datablock() if $command ne "none";
 
     &close_output_files($output_file_basename);
     &build_results; 
@@ -489,7 +489,7 @@ if ($class eq "" and $user eq "" and not defined $back_in_time){
     $latex_datablock=&latex_datablock_from_list($class,$ref_printlist);
     &create_csv_files($ref_printlist);
 
-    &latex_from_template_and_datablock();
+    &latex_from_template_and_datablock() if $command ne "none";
 
     &close_output_files($output_file_basename);
     &build_results; 
@@ -517,7 +517,7 @@ if ($class eq "" and $user eq "" and not defined $back_in_time){
     $latex_datablock=&latex_datablock_from_list($class,$ref_printlist);
     &create_csv_files($ref_printlist);
 
-    &latex_from_template_and_datablock();
+    &latex_from_template_and_datablock() if $command ne "none";
     &close_output_files($output_file_basename);
     &build_results; 
     &make_output_files_ro;
@@ -611,6 +611,12 @@ sub latex {
 	              "$sophomorix_config{'INI'}{'LATEX'}{'BIN_DVIPS'} ".$output_file_basename.".dvi ".$dev_null;
     print "  * $dvips_command\n";
     system($dvips_command);
+    my $ps_file="$sophomorix_config{'INI'}{'LATEX'}{'PRINT_PATH'}/$output_file_basename.ps";
+    if (not -s $ps_file or not -r $ps_file){
+        # ps2pdf would turn the missing input into an empty page
+        $build_error="dvips could not create $output_file_basename.ps";
+        return;
+    }
 
     &print_title("ps2pdf is creating $output_file_basename.pdf");
     # The AppArmor profile of gs (Ubuntu 26.04) does not allow ps2pdf to create
@@ -618,14 +624,15 @@ sub latex {
     my $ps2pdf_stderr=$dev_null eq "" ? "" : "2>/dev/null ";
     # The exit status of a pipe is the one of its last command: ps2pdf writes
     # its own one to a file, which the shell creates
-    my $ps2pdf_status_file="$sophomorix_config{'INI'}{'LATEX'}{'PRINT_PATH'}/$output_file_basename.ps2pdf-status";
+    my $ps2pdf_status_file="$sophomorix_config{'INI'}{'LATEX'}{'PRINT_PATH'}/$output_file_basename.$$.ps2pdf-status";
     my $ps2pdf_command="cd $sophomorix_config{'INI'}{'LATEX'}{'PRINT_PATH'}; ".
 	              "{ cat ".$output_file_basename.".ps | ".
 	              "$sophomorix_config{'INI'}{'LATEX'}{'BIN_PS2PDF'} - - ".$ps2pdf_stderr.
-	              "; echo \$? > ".$output_file_basename.".ps2pdf-status; } ".
+	              "; echo \$? > ".$output_file_basename.".$$.ps2pdf-status; } ".
 	              "| cat > ".$output_file_basename.".pdf";
     print "  * $ps2pdf_command\n";
-    system($ps2pdf_command);
+    # Not 0 if the last cat could not write everything, e.g. a full disk
+    my $pipe_status=system($ps2pdf_command);
     my $ps2pdf_status="";
     if (open(my $status_fh, "<", $ps2pdf_status_file)){
         $ps2pdf_status=<$status_fh>;
@@ -635,7 +642,7 @@ sub latex {
     unlink $ps2pdf_status_file;
     # the last cat creates the file even if ps2pdf failed
     my $pdf_file="$sophomorix_config{'INI'}{'LATEX'}{'PRINT_PATH'}/$output_file_basename.pdf";
-    if (not defined $ps2pdf_status or $ps2pdf_status ne "0" or -z $pdf_file){
+    if ($pipe_status != 0 or not defined $ps2pdf_status or $ps2pdf_status ne "0" or -z $pdf_file){
         unlink $pdf_file;
         $build_error="ps2pdf could not convert $output_file_basename.ps (exit status: $ps2pdf_status)";
         return;
@@ -662,6 +669,8 @@ sub build_results {
         # higher quality
         &latex;
     } elsif ($command eq "none"){
+        # --caller-copy copies every file of the basename
+        &remove_old_output("tex","dvi","ps","pdf");
         &print_title("No PDF is created (--command none)");
     } else {
         print "\nI do not know how to process the file ($command ?)\n\n";
