@@ -186,6 +186,14 @@ if ($info==1) {
 
 
 
+# participants are logins, nothing else
+foreach my $participant (split(/,/,$participants)){
+    if (not $participant=~m/^[A-Za-z0-9._-]+$/){
+        print "\nERROR: invalid participant $participant\n\n";
+        exit 88;
+    }
+}
+
 # --set-exam-mode
 if ($set_exam_mode==1){
     if ($participants eq ""){

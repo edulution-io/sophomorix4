@@ -262,7 +262,8 @@ if ($filter_script eq "---"){
     system("mkdir -p $tmp_dir");
     my $command="$filter_script '$newfile_abs' $tmp";
     print "$command\n";
-    system("$filter_script '$newfile_abs' $tmp");
+    # without a shell, the file name stays one argument
+    system(split(/ +/,$filter_script), $newfile_abs, $tmp);
 }
 
 

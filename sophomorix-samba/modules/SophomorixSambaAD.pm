@@ -12,6 +12,7 @@ use Unicode::String qw(utf16);
 use Net::LDAP;
 use Net::LDAP::Control::Sort;
 use Net::LDAP::SID;
+use Net::LDAP::Util qw(escape_filter_value);
 use List::MoreUtils qw(uniq);
 use File::Basename;
 use Math::Round;
@@ -114,9 +115,10 @@ $Data::Dumper::Terse = 1;
 
 sub AD_get_unicodepwd {
     my ($sam,$ref_sophomorix_config) = @_;
-    my $command="ldbsearch --url $ref_sophomorix_config->{'INI'}{'PATHS'}{'SAM_LDB'} ".
-                "\"sAMAccountName=$sam\" unicodePwd supplementalCredentials";
-    my $string=`$command`;
+    # without a shell, the name as a filter value
+    my $string=&Sophomorix::SophomorixBase::read_command("ldbsearch", "--url",
+        $ref_sophomorix_config->{'INI'}{'PATHS'}{'SAM_LDB'},
+        "(sAMAccountName=".escape_filter_value($sam).")", "unicodePwd", "supplementalCredentials");
     my @lines=split("\n",$string);
 
     my $unicodepwd;
@@ -150,9 +152,12 @@ sub AD_set_unicodepwd {
     my ($ldap,$root_dse) = &AD_bind_admin(\@arguments,\%sophomorix_result,$json);
 
     my ($count,$dn,$cn)=&AD_object_search($ldap,$root_dse,"user",$user);
-    system("mkdir -p $ref_sophomorix_config->{'INI'}{'PATHS'}{'TMP_PWDUPDATE'}");
+    # the hashes of the password: for root only
+    my $old_umask=umask(077);
+    system("mkdir", "-p", $ref_sophomorix_config->{'INI'}{'PATHS'}{'TMP_PWDUPDATE'});
     my $ldif=$ref_sophomorix_config->{'INI'}{'PATHS'}{'TMP_PWDUPDATE'}."/".$user.".ldif";
     open(LDIF,">$ldif")|| die "ERROR: $!";
+    umask($old_umask);
     print LDIF "dn: $dn\n";
     print LDIF "changetype: modify\n";
     print LDIF "replace: unicodePwd\n";
@@ -160,12 +165,12 @@ sub AD_set_unicodepwd {
     print LDIF "$supplemental_credentials\n";
     close(LDIF);
     # load ldif file
-    my $com="ldbmodify -H /var/lib/samba/private/sam.ldb --controls=local_oid:1.3.6.1.4.1.7165.4.3.12:0 $ldif";
-    my $res=system($com);
+    my $res=system("ldbmodify", "-H", "/var/lib/samba/private/sam.ldb",
+                   "--controls=local_oid:1.3.6.1.4.1.7165.4.3.12:0", $ldif);
     if (not $res==0){
         print "ERROR: password update failed, $res returned\n";
     }
-    system("rm $ldif");
+    unlink $ldif;
     # ???
     &AD_unbind_admin($ldap);
 }
@@ -1971,6 +1976,14 @@ sub AD_user_unset_exam_mode {
         print "ERROR: Could not unset exam mode for nonexisting user $participant\n";
         return 1;
     }
+    # Only an account in exam mode is enabled again: otherwise this would
+    # enable any disabled account
+    my $mesg = $ldap->search(base=>$dn, scope=>'base', filter=>'(objectClass=user)', attrs=>['sophomorixExamMode']);
+    my $exammode=$mesg->count ? $mesg->entry(0)->get_value('sophomorixExamMode') : undef;
+    if (not defined $exammode or $exammode eq "---"){
+        print "   * $participant is not in exam mode, left as it is\n";
+        return 0;
+    }
     &AD_user_update({ldap=>$ldap,
                      root_dse=>$root_dse,
                      dn=>$dn,
@@ -3367,6 +3380,7 @@ sub AD_user_update {
     if ($smbpasswd eq "TRUE"){
 	my $smbpasswd_command = "(echo '$sophomorix_first_password'; echo '$sophomorix_first_password')".
                                 " | $ref_sophomorix_config->{'INI'}{'EXECUTABLES'}{'SMBPASSWD'} -U $user -s";
+        # only displayed, smbpasswd_command runs without a shell
 	my $smbpasswd_display = "(echo '******'; echo '******')".
                                 " | $ref_sophomorix_config->{'INI'}{'EXECUTABLES'}{'SMBPASSWD'} -U $user -s";
 	if ($hide_pwd==1){
@@ -3376,7 +3390,8 @@ sub AD_user_update {
 	    print "Executing:\n"; 
             print "  $smbpasswd_command\n";
 	}
-	my ($return_value,@out_lines)=&Sophomorix::SophomorixBase::smbpasswd_command($smbpasswd_command);
+	my ($return_value,@out_lines)=&Sophomorix::SophomorixBase::smbpasswd_command(
+            $ref_sophomorix_config->{'INI'}{'EXECUTABLES'}{'SMBPASSWD'},$user,$sophomorix_first_password);
 	if ($return_value==0){
 	    # OK
 	} else {
@@ -3455,31 +3470,31 @@ sub AD_user_setquota {
             # setting quota on a remote server ->  ubuntu 22.04 or later expected, no -mNT1 option available
             $smbcquotas_command=$ref_sophomorix_config->{'INI'}{'EXECUTABLES'}{'SMBCQUOTAS'}.
                                   " ".$ref_sophomorix_config->{'INI'}{'EXECUTABLES'}{'SMBCQUOTAS_PROTOCOL_OPT'}.
-                                  " --debuglevel=$debug_level -U ".$DevelConf::sophomorix_file_admin."%'".
-                                  $smb_admin_pass."'".
+                                  " --debuglevel=$debug_level -U ".$DevelConf::sophomorix_file_admin.
 		                  " -S UQLIM:".$user.":".$soft_bytes."/".$hard_bytes." ".$ref_sophomorix_config->{'samba'}{'net_conf_list'}{$share}{'msdfs proxy'};
     } else {
 	if ($ref_sophomorix_config->{'linux'}{'lsb-release'}{'DISTRIB_RELEASE'} eq "18.04"){
             # switch back to old protocol
             $smbcquotas_command=$ref_sophomorix_config->{'INI'}{'EXECUTABLES'}{'SMBCQUOTAS'}.
                                  " -mNT1".
-                                 " --debuglevel=$debug_level -U ".$DevelConf::sophomorix_file_admin."%'".
-                                 $smb_admin_pass."'".
+                                 " --debuglevel=$debug_level -U ".$DevelConf::sophomorix_file_admin.
                                  " -S UQLIM:".$user.":".$soft_bytes."/".$hard_bytes." //".$ref_sophomorix_config->{'samba'}{'from_smb.conf'}{'ServerDNS'}."/$share";
         } else {
             # ubuntu 22.04 or later expected, no -mNT1 option available
             $smbcquotas_command=$ref_sophomorix_config->{'INI'}{'EXECUTABLES'}{'SMBCQUOTAS'}.
                                  " ".$ref_sophomorix_config->{'INI'}{'EXECUTABLES'}{'SMBCQUOTAS_PROTOCOL_OPT'}.
-                                 " --debuglevel=$debug_level -U ".$DevelConf::sophomorix_file_admin."%'".
-                                 $smb_admin_pass."'".
+                                 " --debuglevel=$debug_level -U ".$DevelConf::sophomorix_file_admin.
                                  " -S UQLIM:".$user.":".$soft_bytes."/".$hard_bytes." //".$ref_sophomorix_config->{'samba'}{'from_smb.conf'}{'ServerDNS'}."/$share";
 	}
     }
 
 
     ############################################################
-    # run the command
-    $smbcquotas_out=`$smbcquotas_command`;
+    # run the command, the password in the environment (see smb_command)
+    {
+        local $ENV{'PASSWD'}=$smb_admin_pass;
+        $smbcquotas_out=`$smbcquotas_command`;
+    }
     my $smbcquotas_return=${^CHILD_ERROR_NATIVE}; # return of value of last command
 
     ############################################################
@@ -4410,6 +4425,8 @@ sub AD_create_school_groups {
 
 sub AD_object_search {
     my ($ldap,$root_dse,$objectclass,$name) = @_;
+    # a value, never a part of the filter
+    $name=escape_filter_value($name);
     # returns 0,"" or 1,"dn of object"
     # objectClass: group, user, ...
     # check if object exists
@@ -9174,14 +9191,13 @@ sub AD_login_test {
     } else {
         # exammode account or normal account (not in exammode)
         # pam login
-        my $command1="wbinfo --pam-logon=$sam_account%'$testpassword' > /dev/null 2>&1 ";
-        print "   # $command1\n";
-        my $result1=system($command1);
+        # without a shell: a quote in the password must not become a command
+        print "   # wbinfo --pam-logon=$sam_account%'$testpassword'\n";
+        my $result1=&Sophomorix::SophomorixBase::run_quiet("wbinfo", "--pam-logon=$sam_account%$testpassword");
 
         # kerberos login
-        my $command2="wbinfo --krb5auth=$sam_account%'$testpassword' > /dev/null 2>&1 ";
-        print "   # $command2\n";
-        my $result2=system($command2);
+        print "   # wbinfo --krb5auth=$sam_account%'$testpassword'\n";
+        my $result2=&Sophomorix::SophomorixBase::run_quiet("wbinfo", "--krb5auth=$sam_account%$testpassword");
         my $result=$result1+$result2;
         return ($result,$testpassword,$result1,$result2);
     }
@@ -9484,8 +9500,10 @@ sub AD_smbclient_testfile {
     my ($root_dns,$smb_admin_pass,$share,$testfile,$ref_sophomorix_config,$ref_schools)=@_;
     my $file_exists=0;
     my $smbclient_command=$ref_sophomorix_config->{'INI'}{'EXECUTABLES'}{'SMBCLIENT'}.
-        " -U ".$DevelConf::sophomorix_file_admin."%'".$smb_admin_pass."'".
+        " -U ".$DevelConf::sophomorix_file_admin.
         " //$root_dns/$share -c 'ls'";
+    # the password in the environment, see smb_command
+    local $ENV{'PASSWD'}=$smb_admin_pass;
     my $stdout=`$smbclient_command 2> /dev/null`;
     my $return=${^CHILD_ERROR_NATIVE}; # return of value of last command
     my @lines=split(/\n/,$stdout);
@@ -9604,18 +9622,18 @@ sub AD_smbcquotas_testshare {
         $smbcquotas_command=
         $ref_sophomorix_config->{'INI'}{'EXECUTABLES'}{'SMBCQUOTAS'}.
         " -mNT1".
-        " -U ".$DevelConf::sophomorix_file_admin."%'".
-        $smb_admin_pass."'".
+        " -U ".$DevelConf::sophomorix_file_admin.
 	" -F //".$ref_sophomorix_config->{'samba'}{'from_smb.conf'}{'ServerDNS'}."/".$share;
     } else {
 	# ubuntu 22.04 or later expected, no -mNT1 option available
         $smbcquotas_command=
         $ref_sophomorix_config->{'INI'}{'EXECUTABLES'}{'SMBCQUOTAS'}.
         " ".$ref_sophomorix_config->{'INI'}{'EXECUTABLES'}{'SMBCQUOTAS_PROTOCOL_OPT'}.
-        " -U ".$DevelConf::sophomorix_file_admin."%'".
-        $smb_admin_pass."'".
+        " -U ".$DevelConf::sophomorix_file_admin.
 	" -F //".$ref_sophomorix_config->{'samba'}{'from_smb.conf'}{'ServerDNS'}."/".$share;
     }
+    # the password in the environment, see smb_command
+    local $ENV{'PASSWD'}=$smb_admin_pass;
     my $return_quota=system("$smbcquotas_command > /dev/null");
     if ($return_quota==0){
         $ref_schools->{'SHARES'}{$share}{'SMB_SHARE'}{'SMBCQUOTAS'}="TRUE";

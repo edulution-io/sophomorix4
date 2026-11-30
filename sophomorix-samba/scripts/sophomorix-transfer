@@ -137,6 +137,17 @@ my $testopt=GetOptions(
           );
 
 
+# Paths and file names end up in smbclient -c '...': a quote, a semicolon
+# (next smbclient command, ! runs a shell) or a backtick would leave them
+foreach my $value ($from_unix_path, $from_path, $to_path, $subdir, $file_list,
+                   $collect_copy_exam, $clean_transfer_dir, $clean_home_dir, $list_home_dir,
+                   $from_user, $to_user){
+    if (defined $value and $value=~m/['"`;\$\\\x00-\x1f]/){
+        print "\nERROR: invalid character in $value\n\n";
+        exit 88;
+    }
+}
+
 if ($to_path_addon eq "" or
     $to_path_addon eq "login" or
     $to_path_addon eq "fullinfo" or

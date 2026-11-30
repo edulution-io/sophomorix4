@@ -1907,6 +1907,14 @@ sub check_ip {
     if ($ip eq "DHCP"){
         return $ip;
     }
+    # four numbers from 0 to 255, nothing else: the address goes into
+    # samba-tool commands
+    if (not $ip=~m/^(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])(\.(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])){3}$/){
+        print "\n";
+        print "LINE: $line\n";
+        print "  ERROR: >$ip< is no valid IPv4 address $filename\n\n";
+        exit 88;
+    }
     # check for 3 .
     my $dots_in_string=$ip=~tr/\.//;
     if($Conf::log_level>=3){
@@ -2205,16 +2213,30 @@ sub update_printer_gpos {
 		    # make sure / are replaced in sed command correctly
                     #$printserver=~s/\//\\\//g;
 		}
-                my $replace = "-e \"s/\@\@LINUXMUSTER\@\@/$workgroup/g\" ".
-                              "-e \"s/\@\@PRINTSERVER\@\@/$printserver/g\" ".
-                              "-e \"s/\@\@PRINTER_LOWERCASE\@\@/$printer_lowercase/g\" ".
-                              "-e \"s/\@\@PRINTER_SID\@\@/$printer_sid/g\" ".
-                              "-e \"s/\@\@PRINTER\@\@/$printer_uppercase/g\" ";
-                my $sed_command="cat ".$template." | sed ".$replace." >> ".$target;
+                # PRINTSERVER comes from school.conf: replaced here, not in a
+                # sed command of a shell, and escaped for the XML of the GPO
+                my %values=('LINUXMUSTER'=>$workgroup, 'PRINTSERVER'=>$printserver,
+                            'PRINTER_LOWERCASE'=>$printer_lowercase, 'PRINTER_SID'=>$printer_sid,
+                            'PRINTER'=>$printer_uppercase);
+                foreach my $key (keys %values){
+                    $values{$key}=~s/&/&amp;/g;
+                    $values{$key}=~s/</&lt;/g;
+                    $values{$key}=~s/>/&gt;/g;
+                    $values{$key}=~s/"/&quot;/g;
+                }
                 if($Conf::log_level>=3){
-                    print "$sed_command\n";
+                    print "Writing $template to $target\n";
 	        }
-                system($sed_command);
+                open(my $template_fh, "<", $template) or die "ERROR: $template: $!";
+                open(my $target_fh, ">>", $target) or die "ERROR: $target: $!";
+                while (my $template_line=<$template_fh>){
+                    # PRINTER_LOWERCASE and PRINTER_SID before PRINTER, as in the former sed
+                    $template_line=~s/\@\@(LINUXMUSTER|PRINTSERVER|PRINTER_LOWERCASE|PRINTER_SID)\@\@/$values{$1}/g;
+                    $template_line=~s/\@\@PRINTER\@\@/$values{'PRINTER'}/g;
+                    print $target_fh $template_line;
+                }
+                close($template_fh);
+                close($target_fh);
 	    }
         }
 
