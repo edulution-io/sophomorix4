@@ -670,7 +670,7 @@ sub build_results {
         &latex;
     } elsif ($command eq "none"){
         # --caller-copy copies every file of the basename
-        &remove_old_output("tex","dvi","ps","pdf");
+        &remove_old_output("tex","dvi","ps","pdf","log","aux","toc","out");
         &print_title("No PDF is created (--command none)");
     } else {
         print "\nI do not know how to process the file ($command ?)\n\n";
