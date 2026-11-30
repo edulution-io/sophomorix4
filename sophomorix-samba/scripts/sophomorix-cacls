@@ -153,7 +153,7 @@ if (open(my $secret_fh, "<", "/etc/linuxmuster/.secret/administrator")){
 foreach my $linux_path (@linux_paths){
     # The names of files in a share are chosen by their users. These
     # characters would leave the quotes of the shell or of smbclient -c.
-    if ($linux_path=~m/['"`;\$\\\x00-\x1f]/){
+    if ($linux_path=~m/['";\x00-\x1f]/){
         print "Skipping $linux_path: the name contains characters that cannot be passed safely\n";
         next;
     }

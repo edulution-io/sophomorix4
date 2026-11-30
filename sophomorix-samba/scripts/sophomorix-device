@@ -1909,7 +1909,8 @@ sub check_ip {
     }
     # four numbers from 0 to 255, nothing else: the address goes into
     # samba-tool commands
-    if (not $ip=~m/^(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])(\.(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])){3}$/){
+    $ip=~s/^\s+|\s+$//g;
+    if (not $ip=~m/\A(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])(\.(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])){3}\z/){
         print "\n";
         print "LINE: $line\n";
         print "  ERROR: >$ip< is no valid IPv4 address $filename\n\n";
@@ -2227,8 +2228,11 @@ sub update_printer_gpos {
                 if($Conf::log_level>=3){
                     print "Writing $template to $target\n";
 	        }
-                open(my $template_fh, "<", $template) or die "ERROR: $template: $!";
-                open(my $target_fh, ">>", $target) or die "ERROR: $target: $!";
+                my ($template_fh,$target_fh);
+                if (not open($template_fh, "<", $template) or not open($target_fh, ">>", $target)){
+                    print "ERROR: cannot write $target from $template: $!\n";
+                    next;
+                }
                 while (my $template_line=<$template_fh>){
                     # PRINTER_LOWERCASE and PRINTER_SID before PRINTER, as in the former sed
                     $template_line=~s/\@\@(LINUXMUSTER|PRINTSERVER|PRINTER_LOWERCASE|PRINTER_SID)\@\@/$values{$1}/g;

@@ -239,6 +239,12 @@ if ($name ne ""){
 }
 
 
+# The path goes into cp, mv, rm and iconv commands of a shell
+if (not $newfile_abs=~m/\A[A-Za-z0-9_.,\/+-]+\z/){
+    print "\nERROR: the path $newfile_abs may only contain A-Z, a-z, 0-9 and _ . , / + -\n\n";
+    exit 88;
+}
+
 my $ref_encoding_data=&read_encoding_data();
 my $enc;
 my $ref_encoding_check_results;

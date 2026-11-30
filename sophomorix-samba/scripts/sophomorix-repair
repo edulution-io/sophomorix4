@@ -448,7 +448,14 @@ if ($fs_snapshot ne "" or $acl_snapshot ne ""){
             my $command="/usr/sbin/sophomorix-cacls $dir --append-to-file $find_result_acl";
             print "  * $command\n";
             # without a shell: the name of a file in a share is chosen by its user
-            &Sophomorix::SophomorixBase::run_quiet("/usr/sbin/sophomorix-cacls", $dir, "--append-to-file", $find_result_acl);
+            # stdout only to /dev/null, errors stay visible
+            if (my $pid=fork()){
+                waitpid($pid,0);
+            } elsif (defined $pid){
+                open(STDOUT, ">", "/dev/null");
+                exec("/usr/sbin/sophomorix-cacls", $dir, "--append-to-file", $find_result_acl);
+                exit 127;
+            }
         }
         close(FIND);
     }

@@ -5747,7 +5747,7 @@ sub create_test_login {
         if (not defined $login_maxlen or $login_maxlen eq ""){
             $login_maxlen=20;
         }
-        if (not $login_wish=~m/$login_regex/ or not $login_wish=~m/^[A-Za-z0-9._-]+$/){
+        if (not $login_wish=~m/$login_regex/ or not $login_wish=~m/\A[A-Za-z0-9._-]+\z/){
             # LOGIN_REGEX can widen nothing beyond these characters: logins
             # are passed to smbclient, samba-tool and chown
 #	    my $error_message="'".$login_wish."' contains invalid characters for a login name! (Allowed pattern: $login_regex) ".
@@ -5824,7 +5824,12 @@ sub smbpasswd_command {
     # Without a shell: the password goes to smbpasswd on stdin, a quote in it
     # must not end up as a command
     my ($smbpasswd,$user,$password)=@_;
-    my $pid=open3(my $in, my $out, undef, $smbpasswd, "-U", $user, "-s");
+    my ($in,$out);
+    my $pid=eval { open3($in, $out, undef, $smbpasswd, "-U", $user, "-s") };
+    if (not $pid){
+        return (127<<8,"$smbpasswd could not be started");
+    }
+    local $SIG{PIPE}='IGNORE';
     print $in "$password\n$password\n";
     close($in);
     my @returned_lines=<$out>;
@@ -5839,7 +5844,11 @@ sub smbpasswd_command {
 sub run_quiet {
     # Run a command without a shell, output discarded, returns the exit status
     my @command=@_;
-    my $pid=open3(my $in, my $out, undef, @command);
+    my ($in,$out);
+    my $pid=eval { open3($in, $out, undef, @command) };
+    if (not $pid){
+        return 127<<8;
+    }
     close($in);
     my @ignored=<$out>;
     waitpid($pid,0);
@@ -5851,7 +5860,12 @@ sub run_quiet {
 sub read_command {
     # Run a command without a shell and return its output
     my @command=@_;
-    open(my $fh, "-|", @command) or return "";
+    my $fh;
+    if (not open($fh, "-|", @command)){
+        # like a shell which cannot find the command
+        $?=127<<8;
+        return "";
+    }
     local $/;
     my $output=<$fh>;
     close($fh);
@@ -5872,8 +5886,6 @@ sub smb_command {
     # could read it in the process list.
     $smb_command=~s/%'\*\*\*\*\*\*'//g;
     $smb_command=~s/ ?--password='\*\*\*\*\*\*'//g;
-    # a placeholder in another form (should not happen)
-    $smb_command=~s/\*\*\*\*\*\*/$smb_admin_pass/;
     local $ENV{'PASSWD'}=$smb_admin_pass;
 
     ############################################################
@@ -6228,7 +6240,7 @@ sub get_plain_password {
         my $separator=$ref_sophomorix_config->{'FILES'}{'USER_FILE'}{$file}{'DICE_SEPARATOR'};
         # school.conf values, a school administrator may change them
         if (not $words=~m/^[0-9]{1,2}$/ or not $lang=~m/^[A-Za-z0-9_][A-Za-z0-9_-]*$/ or
-            not $separator=~m/^[._+:=-]?$/){
+            not $separator=~m/\A[!-~]{0,8}\z/){
             die "Error: invalid DICE_WORDS, DICE_LANG or DICE_SEPARATOR in the configuration of $file\n";
         }
         my @options=("-n", $words, "-w", $lang);
@@ -6240,6 +6252,9 @@ sub get_plain_password {
         }
         do {
             $password=&read_command("diceware",@options);
+            if ($? != 0 or $password eq ""){
+                die "Error: diceware failed (rc ".($?>>8).")\n";
+            }
             my $rc = $?>>8;
             if ($rc != 0) {
                 die "Error: diceware terminated with rc $rc\n";

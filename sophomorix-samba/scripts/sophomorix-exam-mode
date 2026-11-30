@@ -188,7 +188,7 @@ if ($info==1) {
 
 # participants are logins, nothing else
 foreach my $participant (split(/,/,$participants)){
-    if (not $participant=~m/^[A-Za-z0-9._-]+$/){
+    if (not $participant=~m/\A[A-Za-z0-9._-]+\z/){
         print "\nERROR: invalid participant $participant\n\n";
         exit 88;
     }

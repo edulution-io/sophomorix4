@@ -137,15 +137,26 @@ my $testopt=GetOptions(
           );
 
 
-# Paths and file names end up in smbclient -c '...': a quote, a semicolon
-# (next smbclient command, ! runs a shell) or a backtick would leave them
-foreach my $value ($from_unix_path, $from_path, $to_path, $subdir, $file_list,
+# Paths and file names end up in smbclient -c '...' of a shell: a single
+# quote leaves the quoting of the shell, a double quote the one of smbclient,
+# and a semicolon starts the next smbclient command (! runs a shell).
+sub unsafe_name {
+    my ($name)=@_;
+    return (defined $name and $name=~m/['";\x00-\x1f]/);
+}
+foreach my $value ($from_unix_path, $from_path, $to_path, $subdir,
                    $collect_copy_exam, $clean_transfer_dir, $clean_home_dir, $list_home_dir,
                    $from_user, $to_user){
-    if (defined $value and $value=~m/['"`;\$\\\x00-\x1f]/){
+    if (&unsafe_name($value)){
         print "\nERROR: invalid character in $value\n\n";
         exit 88;
     }
+}
+# a single file must not stop collecting all the others
+if (defined $file_list and $file_list ne ""){
+    $file_list=join(",", grep {
+        if (&unsafe_name($_)){ print "WARNING: skipping $_, the name contains ' \" or ;\n"; 0 } else { 1 }
+    } split(/,/,$file_list));
 }
 
 if ($to_path_addon eq "" or
@@ -1277,6 +1288,10 @@ sub scan_smb_dir {
                     $smb_name eq ".." or
                     ($smb_name=~m/blocks of size/ and $smb_name=~m/available/)){
                     next;
+                } elsif (&unsafe_name($smb_name)){
+                    # the name is chosen by the owner of the directory
+                    print "WARNING: skipping $rel_item/$smb_name, the name contains ' \" or ;\n";
+                    next;
                 } else {
                     my $dir_rel_path=$rel_item."/".$smb_name;
                     if ($smb_type eq "DIR"){
@@ -1453,7 +1468,7 @@ sub smbclient_mget_recurse {
     my $transfer=$ref_sophomorix_config->{'INI'}{'LANG.FILESYSTEM'}{'TRANSFER_DIR_HOME_'.
                  $ref_sophomorix_config->{'GLOBAL'}{'LANG'}};
     my $to_dir=$ref_sophomorix_config->{'INI'}{'EXAMMODE'}{'TMP_COLLECT_DIR'};
-    system("mkdir -p $to_dir");
+    system("mkdir", "-p", $to_dir);
 
     my $tmp = tempdir( DIR => $to_dir, CLEANUP =>  1 );
     my $target_dir = $tmp."/".$from_user;
@@ -1479,7 +1494,7 @@ sub smbclient_mget_recurse {
         # lcd path
         my $lcd_path=$tmp."/".$from_user."/".$dirname;
         $lcd_path=~s/\/\.$//; # remove /. in the end
-        system("mkdir -p $lcd_path");
+        system("mkdir", "-p", $lcd_path);
 
         # cd path
         my $smb_dir_sub=$smb_dir_home."/".$dirname;
@@ -1529,7 +1544,7 @@ sub smbclient_mget_recurse {
                     # prepare local unix path
                     $lcd_path=$lcd_path."/".$filename;
                 }
-                system("mkdir -p $lcd_path");
+                system("mkdir", "-p", $lcd_path);
 
                 my $smbclient_command=$sophomorix_config{'INI'}{'EXECUTABLES'}{'SMBCLIENT'}.
                     " --debuglevel=$debug_level -U ".$DevelConf::sophomorix_file_admin.

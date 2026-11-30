@@ -1979,7 +1979,11 @@ sub AD_user_unset_exam_mode {
     # Only an account in exam mode is enabled again: otherwise this would
     # enable any disabled account
     my $mesg = $ldap->search(base=>$dn, scope=>'base', filter=>'(objectClass=user)', attrs=>['sophomorixExamMode']);
-    my $exammode=$mesg->count ? $mesg->entry(0)->get_value('sophomorixExamMode') : undef;
+    if ($mesg->code or not $mesg->count){
+        print "ERROR: Could not read the exam mode of $participant\n";
+        return 1;
+    }
+    my $exammode=$mesg->entry(0)->get_value('sophomorixExamMode');
     if (not defined $exammode or $exammode eq "---"){
         print "   * $participant is not in exam mode, left as it is\n";
         return 0;
@@ -9546,22 +9550,17 @@ sub AD_smbcquotas_queryuser {
         $smbcquotas_command=
         $ref_sophomorix_config->{'INI'}{'EXECUTABLES'}{'SMBCQUOTAS'}.
         " -mNT1".
-        " -U ".$DevelConf::sophomorix_file_admin."%'".
-        $smb_admin_pass."'".
+        " -U ".$DevelConf::sophomorix_file_admin."%'******'".
 	    " -u $user ".$quota_share;
     } else {
         # ubuntu 22.04 or later expected, no -mNT1 option available
         $smbcquotas_command=
         $ref_sophomorix_config->{'INI'}{'EXECUTABLES'}{'SMBCQUOTAS'}.
         " ".$ref_sophomorix_config->{'INI'}{'EXECUTABLES'}{'SMBCQUOTAS_PROTOCOL_OPT'}.
-        " -U ".$DevelConf::sophomorix_file_admin."%'".
-        $smb_admin_pass."'".
+        " -U ".$DevelConf::sophomorix_file_admin."%'******'".
 	    " -u $user ".$quota_share;
     }
     my $display_command=$smbcquotas_command;
-
-    # hide password
-    $display_command=~s/\Q$smb_admin_pass\E/******/;
 
     # my $string=`$smbcquotas_command`;
     my ($return_value,@out_lines)=&Sophomorix::SophomorixBase::smb_command($display_command,$smb_admin_pass);
