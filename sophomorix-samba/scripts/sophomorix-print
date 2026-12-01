@@ -544,7 +544,8 @@ if ($caller_copy ne ""){
         " -U ".$DevelConf::sophomorix_file_admin."%'******'".
         " //$root_dns/$school_AD ".
         " -c 'md \"$rel_path_home\"; cd \"$rel_path_home\"; lcd \"$sophomorix_config{'INI'}{'LATEX'}{'PRINT_PATH'}\";".
-        " prompt; mput $output_file_basename*; exit;'";
+        " prompt; ".join("",map {"put \"$_\"; "} &output_files()).
+        "exit;'";
     &Sophomorix::SophomorixBase::smb_command($smbclient_command,$smb_admin_pass);
 }
 
@@ -679,13 +680,28 @@ sub build_results {
 
 
 
+sub output_files {
+    # The files of this run by name: a pattern like <basename>* would also
+    # match the files of another caller, e.g. 10a-bz2.pdf for 10a-bz
+    my @files=();
+    foreach my $suffix (".tex", ".csv", "-unix.csv", "_WebUntis.csv", "_WebUntis-unix.csv",
+                        "_examplix.cfg", ".pdf", ".ps", ".dvi", ".log", ".aux", ".toc", ".out"){
+        if (-f "$sophomorix_config{'INI'}{'LATEX'}{'PRINT_PATH'}/${output_file_basename}${suffix}"){
+            push @files, "${output_file_basename}${suffix}";
+        }
+    }
+    return @files;
+}
+
+
+
 sub make_output_files_ro {
-    system("chmod 400 $sophomorix_config{'INI'}{'LATEX'}{'PRINT_PATH'}/${output_file_basename}.* $dev_null");
-    system("chmod 400 $sophomorix_config{'INI'}{'LATEX'}{'PRINT_PATH'}/${output_file_basename}-* $dev_null");
-    system("chmod 400 $sophomorix_config{'INI'}{'LATEX'}{'PRINT_PATH'}/${output_file_basename}_* $dev_null");
-    system("chown $caller $sophomorix_config{'INI'}{'LATEX'}{'PRINT_PATH'}/${output_file_basename}.* $dev_null");
-    system("chown $caller $sophomorix_config{'INI'}{'LATEX'}{'PRINT_PATH'}/${output_file_basename}-* $dev_null");
-    system("chown $caller $sophomorix_config{'INI'}{'LATEX'}{'PRINT_PATH'}/${output_file_basename}_* $dev_null");
+    my @paths=map {"$sophomorix_config{'INI'}{'LATEX'}{'PRINT_PATH'}/$_"} &output_files();
+    chmod 0400, @paths;
+    if ($caller ne "" and @paths){
+        # No shell: the name of the caller is passed as it is
+        system("chown", $caller, @paths);
+    }
 }
 
 
