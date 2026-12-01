@@ -137,6 +137,20 @@ my $testopt=GetOptions(
           );
 
 
+if ($to_path_addon eq "" or
+    $to_path_addon eq "login" or
+    $to_path_addon eq "fullinfo" or
+    $to_path_addon eq "fullinfo-utf8" 
+#    $to_path_addon eq "fullinfo-utf8-alt"
+    ) {
+    # OK
+} else {
+    print "\nERROR: Unknown option: --to-path-addon $to_path_addon\n\n";
+    exit;
+}
+
+my %sophomorix_result=&result_sophomorix_init("sophomorix-transfer");
+
 # Paths and file names end up in smbclient -c '...' of a shell: a single
 # quote leaves the quoting of the shell, a double quote the one of smbclient,
 # and a semicolon starts the next smbclient command (! runs a shell).
@@ -166,19 +180,6 @@ if (defined $file_list and $file_list ne ""){
     } split(/,/,$file_list));
 }
 
-if ($to_path_addon eq "" or
-    $to_path_addon eq "login" or
-    $to_path_addon eq "fullinfo" or
-    $to_path_addon eq "fullinfo-utf8" 
-#    $to_path_addon eq "fullinfo-utf8-alt"
-    ) {
-    # OK
-} else {
-    print "\nERROR: Unknown option: --to-path-addon $to_path_addon\n\n";
-    exit;
-}
-
-my %sophomorix_result=&result_sophomorix_init("sophomorix-transfer");
 # Prüfen, ob Optionen erkannt wurden, sonst Abbruch
 &check_options($testopt,\%sophomorix_result,$json);
 
