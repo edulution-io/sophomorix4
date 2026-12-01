@@ -5676,13 +5676,13 @@ sub create_test_login {
     $surname_login=~s/\.//g; # remove dots
     $surname_login=~s/ //g;  # remove whitespace
     $surname_login=~tr/A-Z/a-z/; # only small letters
-    $surname_login=~s/[^a-zA-Z0-9]//; # ignore non a-z
+    $surname_login=~s/[^a-zA-Z0-9]//g; # ignore non a-z
 
     $firstname_login=~s/-//g; # remove minus
     $firstname_login=~s/\.//g; # remove dots
     $firstname_login=~s/ //g;  # remove whitespace
     $firstname_login=~tr/A-Z/a-z/; # only small letters
-    $firstname_login=~s/[^a-zA-Z0-9]//; # ignore non a-z
+    $firstname_login=~s/[^a-zA-Z0-9]//g; # ignore non a-z
 
     my $login_name_to_check;
     if ($login_wish eq "---"){
@@ -5708,6 +5708,10 @@ sub create_test_login {
         my $login_separator=$ref_sophomorix_config->{'FILES'}{'USER_FILE'}{$file}{'LOGIN_SEPARATOR'};
         if (not defined $login_separator){
             $login_separator="";
+        }
+        if (not $login_separator=~m/\A[._-]?\z/){
+            my $error_message="LOGIN_SEPARATOR '".$login_separator."' of '".$file."' may only be one of . _ -";
+            return ("---",$error_message);
         }
         if ($login_part_1 ne "" and $login_part_2 ne "" and $login_separator ne ""){
             # insert the configured separator only between two non-empty parts
@@ -5787,6 +5791,14 @@ sub create_test_login {
 	    print "              ($file LINE $line_num)\n";
         }
         $login_check_ok=$login_wish;
+    }
+
+    # Whichever way the login was found: logins are passed to smbclient,
+    # samba-tool and other commands
+    if (not $login_check_ok=~m/\A[A-Za-z0-9._-]+\z/){
+        my $error_message="'".$login_check_ok."' contains invalid characters for a login name! ".
+                          "| $file LINE $line_num";
+        return ("---",$error_message);
     }
 
     # the found loginname is added to the forbidden logins from now on
@@ -6252,8 +6264,8 @@ sub get_plain_password {
         }
         do {
             $password=&read_command("diceware",@options);
-            if ($? != 0 or $password eq ""){
-                die "Error: diceware failed (rc ".($?>>8).")\n";
+            if ($password eq "" and $?==0){
+                die "Error: diceware returned no password\n";
             }
             my $rc = $?>>8;
             if ($rc != 0) {

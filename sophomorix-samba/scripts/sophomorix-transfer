@@ -140,6 +140,13 @@ my $testopt=GetOptions(
 # Paths and file names end up in smbclient -c '...' of a shell: a single
 # quote leaves the quoting of the shell, a double quote the one of smbclient,
 # and a semicolon starts the next smbclient command (! runs a shell).
+sub skip_unsafe_name {
+    # reported in the result, so that the caller can tell the user
+    my ($name)=@_;
+    my $message="Skipping $name: the name contains ' \" or ;";
+    print "WARNING: $message\n";
+    &Sophomorix::SophomorixBase::result_sophomorix_add(\%sophomorix_result,"WARNING",-1,"",$message);
+}
 sub unsafe_name {
     my ($name)=@_;
     return (defined $name and $name=~m/['";\x00-\x1f]/);
@@ -155,7 +162,7 @@ foreach my $value ($from_unix_path, $from_path, $to_path, $subdir,
 # a single file must not stop collecting all the others
 if (defined $file_list and $file_list ne ""){
     $file_list=join(",", grep {
-        if (&unsafe_name($_)){ print "WARNING: skipping $_, the name contains ' \" or ;\n"; 0 } else { 1 }
+        if (&unsafe_name($_)){ &skip_unsafe_name($_); 0 } else { 1 }
     } split(/,/,$file_list));
 }
 
@@ -1290,7 +1297,7 @@ sub scan_smb_dir {
                     next;
                 } elsif (&unsafe_name($smb_name)){
                     # the name is chosen by the owner of the directory
-                    print "WARNING: skipping $rel_item/$smb_name, the name contains ' \" or ;\n";
+                    &skip_unsafe_name("$rel_item/$smb_name");
                     next;
                 } else {
                     my $dir_rel_path=$rel_item."/".$smb_name;

@@ -1406,7 +1406,7 @@ sub AD_computer_kill {
 
     &Sophomorix::SophomorixBase::print_title("Killing computer $computer ($computer_count):");
     my $dn="";
-    my $filter="(&(objectClass=computer)(sAMAccountName=".$computer."))";
+    my $filter="(&(objectClass=computer)(sAMAccountName=".escape_filter_value($computer)."))";
     my $mesg = $ldap->search( # perform a search
                    base   => $root_dse,
                    scope => 'sub',
@@ -3567,7 +3567,7 @@ sub AD_get_user {
     my $root_dns = $arg_ref->{root_dns};
     my $user = $arg_ref->{user};
 
-    my $filter="(&(objectClass=user) (sAMAccountName=".$user."))";
+    my $filter="(&(objectClass=user) (sAMAccountName=".escape_filter_value($user)."))";
     #my $filter="(sAMAccountName=".$user.")";
      $mesg = $ldap->search( # perform a search
                     base   => $root_dse,
@@ -3641,7 +3641,7 @@ sub AD_get_user_return_hash {
     my $user = $arg_ref->{user};
     my $ref_result=$arg_ref->{hash_ref};
     #my %result=();
-    my $filter="(&(objectClass=user) (sAMAccountName=".$user."))";
+    my $filter="(&(objectClass=user) (sAMAccountName=".escape_filter_value($user)."))";
     #my $filter="(sAMAccountName=".$user.")";
      $mesg = $ldap->search( # perform a search
                     base   => $root_dse,
@@ -3710,7 +3710,7 @@ sub AD_get_group {
     my $root_dns = $arg_ref->{root_dns};
     my $group = $arg_ref->{group};
 
-    my $filter="(&(objectClass=group) (sAMAccountName=".$group."))";
+    my $filter="(&(objectClass=group) (sAMAccountName=".escape_filter_value($group)."))";
      $mesg = $ldap->search( # perform a search
                     base   => $root_dse,
                     scope => 'sub',
@@ -4547,7 +4547,7 @@ sub AD_get_sessions {
 	$filter="(&(objectClass=user)(sophomorixSessions=*)(|(sophomorixRole=student)(sophomorixRole=teacher)))";
     } else {
 	$base=$root_dse;	
-	$filter="(&(objectClass=user)(sophomorixSessions=*)(sAMAccountName=$show_supervisor)(|(sophomorixRole=student)(sophomorixRole=teacher)))";
+	$filter="(&(objectClass=user)(sophomorixSessions=*)(sAMAccountName=".escape_filter_value($show_supervisor).")(|(sophomorixRole=student)(sophomorixRole=teacher)))";
     }	
     my $mesg = $ldap->search( # perform a search
                    base   => $base,
@@ -7983,7 +7983,7 @@ sub AD_sophomorix_group_fetch {
     my $sam_account=""; # the search result i.e. p_abt3
     my $school_AD="";
 
-    my $filter="(&(objectClass=group)(|(sophomorixType=sophomorix-group)(sophomorixType=printer))(sAMAccountName=".$group."))";
+    my $filter="(&(objectClass=group)(|(sophomorixType=sophomorix-group)(sophomorixType=printer))(sAMAccountName=".escape_filter_value($group)."))";
     print "Filter: $filter\n";
     my $mesg = $ldap->search( # perform a search
                    base   => $root_dse,

@@ -1087,11 +1087,24 @@ for( my $index = 0 ; $index < $max ; $index++) {
                 $smb_config{'samba'}{'net_conf_list'}{$share}{'msdfs root'} eq 'yes'){
                 $target=$smb_config{'samba'}{'net_conf_list'}{$share}{'msdfs proxy'};
             }
-            my $smbcquotas_command="/usr/bin/smbcquotas -U administrator%`cat /etc/linuxmuster/.secret/administrator`".
-                " -u $sam ".$target." 2> /dev/null";
-            #print "   $smbcquotas_command\n";
-            # run the command
-            my $smbcquotas_out=`$smbcquotas_command`;
+            # without a shell, the password in the environment
+            my $smbcquotas_out;
+            if (open(my $secret_fh, "<", "/etc/linuxmuster/.secret/administrator")){
+                my $secret=<$secret_fh>;
+                close($secret_fh);
+                chomp($secret) if defined $secret;
+                local $ENV{'PASSWD'}=$secret;
+                my $pid=open(my $out_fh, "-|");
+                if (defined $pid and $pid==0){
+                    open(STDERR, ">", "/dev/null");
+                    exec("/usr/bin/smbcquotas", "-U", "administrator", "-u", $sam, $target);
+                    exit 127;
+                }
+                local $/;
+                $smbcquotas_out=<$out_fh>;
+                close($out_fh);
+            }
+            $smbcquotas_out="" if not defined $smbcquotas_out;
             my $smbcquotas_return=${^CHILD_ERROR_NATIVE}; # return of value of last command
 
             # A failed query has no output, which would read as 0 MiB used.

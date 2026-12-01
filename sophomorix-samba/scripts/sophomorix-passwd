@@ -635,7 +635,8 @@ if ($show_password_charlist==1){
 if ($show_password_expiry_days ne ""){
     my $user=$show_password_expiry_days;
     # without a shell, the password in the environment
-    open(my $secret_fh, "<", "/etc/linuxmuster/.secret/administrator");
+    open(my $secret_fh, "<", "/etc/linuxmuster/.secret/administrator")
+        or die "ERROR: cannot read /etc/linuxmuster/.secret/administrator: $!\n";
     my $secret=<$secret_fh>;
     close($secret_fh);
     chomp($secret);

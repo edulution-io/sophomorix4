@@ -1902,45 +1902,22 @@ sub check_mac {
 sub check_ip {
     my ($ip,$line,$filename,$device_file,$device_line_count) = @_;
     if($Conf::log_level>=3){
-        print "   IP:      $ip";
+        print "   IP:      $ip\n";
     }
     if ($ip eq "DHCP"){
         return $ip;
     }
     # four numbers from 0 to 255, nothing else: the address goes into
-    # samba-tool commands
+    # samba-tool commands. Leading zeros are accepted as before.
     $ip=~s/^\s+|\s+$//g;
-    if (not $ip=~m/\A(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])(\.(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])){3}\z/){
+    my @octets = $ip=~m/\A([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\z/;
+    if (@octets!=4 or grep {$_>255} @octets){
         print "\n";
         print "LINE: $line\n";
         print "  ERROR: >$ip< is no valid IPv4 address $filename\n\n";
         exit 88;
     }
-    # check for 3 .
-    my $dots_in_string=$ip=~tr/\.//;
-    if($Conf::log_level>=3){
-        print " ($dots_in_string dots)\n";
-    }
-    if ($dots_in_string!=3){
-        print "\n";
-        print "LINE: $line\n";
-        print "  ERROR: >$ip< does not contain 3 dots $filename\n\n";
-        exit 88;        
-    }
-    
-    # check for correct octets    
-    my @octets = split(/\./,$ip);
-    foreach my $octet (@octets){
-        if($Conf::log_level>=3){
-            print "      Octet:    $octet\n";
-        }
-        if ( int($octet) < 0 or int($octet) > 255) {
-            print "\nERROR: ->$ip<- is invalid Option in ip octet $filename\n\n";
-            exit 88;
-        } else {
-
-        }
-    }
+    $ip=join(".", map {$_+0} @octets);
 
     # check for double ip
     if (exists $ip_seen{$ip}){
