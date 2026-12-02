@@ -154,12 +154,20 @@ my %sophomorix_result=&result_sophomorix_init("sophomorix-transfer");
 # Paths and file names end up in smbclient -c '...' of a shell: a single
 # quote leaves the quoting of the shell, a double quote the one of smbclient,
 # and a semicolon starts the next smbclient command (! runs a shell).
+# Skipped names are reported in the result, so that the caller can tell the
+# user. Before result_sophomorix_check_exit they are only collected: a
+# WARNING there would stop the whole command.
+my @skipped_names=();
+my $options_checked=0;
 sub skip_unsafe_name {
-    # reported in the result, so that the caller can tell the user
     my ($name)=@_;
     my $message="Skipping $name: the name contains ' \" or ;";
     print "WARNING: $message\n";
-    &Sophomorix::SophomorixBase::result_sophomorix_add(\%sophomorix_result,"WARNING",-1,"",$message);
+    if ($options_checked){
+        &Sophomorix::SophomorixBase::result_sophomorix_add(\%sophomorix_result,"WARNING",-1,"",$message);
+    } else {
+        push @skipped_names, $message;
+    }
 }
 sub unsafe_name {
     my ($name)=@_;
@@ -264,6 +272,10 @@ if ($info==1) {
 
 
 &result_sophomorix_check_exit(\%sophomorix_result,\%sophomorix_config,$json);
+$options_checked=1;
+foreach my $message (@skipped_names){
+    &Sophomorix::SophomorixBase::result_sophomorix_add(\%sophomorix_result,"WARNING",-1,"",$message);
+}
 ################################################################################
 # Start
 ################################################################################
