@@ -11,6 +11,7 @@ Getopt::Long::Configure ("bundling");
 use Sophomorix::SophomorixConfig;
 use List::MoreUtils qw(uniq);
 use Net::LDAP;
+use Net::LDAP::Util;
 use JSON;
 use Data::Dumper;
 $Data::Dumper::Indent = 1;
@@ -633,13 +634,18 @@ if ($show_password_charlist==1){
 # --show-password-expiry-days <user>
 if ($show_password_expiry_days ne ""){
     my $user=$show_password_expiry_days;
-    my $ldb_command="ldbsearch -H ldap://localhost -UAdministrator%`cat /etc/linuxmuster/.secret/administrator` ".
-                    "-b $root_dse sAMAccountname=".
-                    $user.
-                    " msDS-UserPasswordExpiryTimeComputed".
-                    " | grep --color=never msDS-UserPasswordExpiryTimeComputed";
-    #print "$ldb_command\n";
-    my $line=`$ldb_command`;
+    # without a shell, the password in the environment
+    open(my $secret_fh, "<", "/etc/linuxmuster/.secret/administrator")
+        or die "ERROR: cannot read /etc/linuxmuster/.secret/administrator: $!\n";
+    my $secret=<$secret_fh>;
+    close($secret_fh);
+    chomp($secret);
+    local $ENV{'PASSWD'}=$secret;
+    my $output=&Sophomorix::SophomorixBase::read_command("ldbsearch", "-H", "ldap://localhost", "-U", "Administrator",
+        "-b", $root_dse, "(sAMAccountname=".Net::LDAP::Util::escape_filter_value($user).")",
+        "msDS-UserPasswordExpiryTimeComputed");
+    my ($line)=grep {m/msDS-UserPasswordExpiryTimeComputed/} split(/\n/,$output);
+    $line="" if not defined $line;
     if ($line eq ""){
         print "\nNo result found: Does user \"$user\" exist?\n\n";
         exit 88;

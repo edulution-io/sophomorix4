@@ -445,9 +445,17 @@ if ($fs_snapshot ne "" or $acl_snapshot ne ""){
             chomp();
             my $dir=$_;
             print "$count/$max_count) $dir:\n";
-            my $command="/usr/sbin/sophomorix-cacls $dir --append-to-file $find_result_acl 1>/dev/null";
+            my $command="/usr/sbin/sophomorix-cacls $dir --append-to-file $find_result_acl";
             print "  * $command\n";
-            system($command);
+            # without a shell: the name of a file in a share is chosen by its user
+            # stdout only to /dev/null, errors stay visible
+            if (my $pid=fork()){
+                waitpid($pid,0);
+            } elsif (defined $pid){
+                open(STDOUT, ">", "/dev/null");
+                exec("/usr/sbin/sophomorix-cacls", $dir, "--append-to-file", $find_result_acl);
+                exit 127;
+            }
         }
         close(FIND);
     }

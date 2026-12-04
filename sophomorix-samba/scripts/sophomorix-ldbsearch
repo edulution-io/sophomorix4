@@ -98,8 +98,14 @@ Options:
 my @opts=("-H ldap://localhost",
 	  " --sign",
 	  " --encrypt",
-          " --simple-bind-dn=\"CN=Administrator,CN=Users,".$root_dse."\"",
-          " --password=`cat /etc/linuxmuster/.secret/administrator`");
+          " --simple-bind-dn=\"CN=Administrator,CN=Users,".$root_dse."\"");
+# the password in the environment, not on the command line
+if (open(my $secret_fh, "<", "/etc/linuxmuster/.secret/administrator")){
+    my $secret=<$secret_fh>;
+    close($secret_fh);
+    chomp($secret) if defined $secret;
+    $ENV{'PASSWD'}=$secret;
+}
 
 my $options="";
 my $arg="";

@@ -142,7 +142,21 @@ if ($append_to_file ne ""){
 
 
 
+# The password goes to the environment (PASSWD), not into the command line
+if (open(my $secret_fh, "<", "/etc/linuxmuster/.secret/administrator")){
+    my $secret=<$secret_fh>;
+    close($secret_fh);
+    chomp($secret) if defined $secret;
+    $ENV{'PASSWD'}=$secret;
+}
+
 foreach my $linux_path (@linux_paths){
+    # The names of files in a share are chosen by their users. These
+    # characters would leave the quotes of the shell or of smbclient -c.
+    if ($linux_path=~m/['";\x00-\x1f]/){
+        print "Skipping $linux_path: the name contains characters that cannot be passed safely\n";
+        next;
+    }
     my $smb_unc="";
     my $smb_rel="";
     my $command="";
@@ -176,16 +190,16 @@ foreach my $linux_path (@linux_paths){
             }
             if ($allinfo==1){
                 $command=$sophomorix_config{'INI'}{'EXECUTABLES'}{'SMBCLIENT'}.
-                     " -U ".$user."%`cat /etc/linuxmuster/.secret/administrator` ".$smb_unc." -c 'allinfo \"".$smb_rel."\"'";
+                     " -U ".$user." ".$smb_unc." -c 'allinfo \"".$smb_rel."\"'";
             } elsif ($stat==1){
                 $command=$sophomorix_config{'INI'}{'EXECUTABLES'}{'SMBCLIENT'}.
-                     " -U ".$user."%`cat /etc/linuxmuster/.secret/administrator` ".$smb_unc." -c 'stat \"".$smb_rel."\"'";
+                     " -U ".$user." ".$smb_unc." -c 'stat \"".$smb_rel."\"'";
             } elsif ($ls==1){
                 $command=$sophomorix_config{'INI'}{'EXECUTABLES'}{'SMBCLIENT'}.
-                     " -U ".$user."%`cat /etc/linuxmuster/.secret/administrator` ".$smb_unc." -c 'cd \"".$smb_rel."\"; ls'";
+                     " -U ".$user." ".$smb_unc." -c 'cd \"".$smb_rel."\"; ls'";
             } else {
                 $command=$sophomorix_config{'INI'}{'EXECUTABLES'}{'SMBCACLS'}.
-                     " -U ".$user."%`cat /etc/linuxmuster/.secret/administrator` ".$smb_unc." '".$smb_rel."'";
+                     " -U ".$user." ".$smb_unc." '".$smb_rel."'";
             }
 
             $command_append=$command." >> ".$append_to_file;
@@ -214,7 +228,10 @@ foreach my $linux_path (@linux_paths){
         }
     } else {
         # append to file
-        system("echo '\n$linux_path' >> $append_to_file");
+        if (open(my $append_fh, ">>", $append_to_file)){
+            print $append_fh "\n$linux_path\n";
+            close($append_fh);
+        }
         print "   $command_append\n";
         system($command_append);
     }

@@ -182,6 +182,15 @@ if ($info==1) {
 ################################################################################
 # Start
 ################################################################################
+# participants are logins, nothing else (checked before the start is logged)
+$participants=join(",", map {s/^\s+|\s+$//gr} split(/,/,$participants));
+foreach my $participant (split(/,/,$participants)){
+    if (not $participant=~m/\A[A-Za-z0-9._-]+\z/){
+        print "\nERROR: invalid participant $participant\n\n";
+        exit 88;
+    }
+}
+
 &log_script_start(\@arguments,\%sophomorix_result,\%sophomorix_config);
 
 

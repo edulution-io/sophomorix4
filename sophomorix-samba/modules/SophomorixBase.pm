@@ -13,6 +13,7 @@ use Config::IniFiles;
 use Encode qw(decode encode);
 use LaTeX::Encode ':all';
 use File::Temp qw/ tempfile tempdir /;
+use IPC::Open3;
 use Math::Round;
 use Text::Iconv;
 
@@ -29,6 +30,8 @@ $Data::Dumper::Terse = 1;
 @EXPORT_OK = qw( 
                );
 @EXPORT = qw(
+            run_quiet
+            read_command
             print_line
             print_title
             mount_school
@@ -171,15 +174,15 @@ sub mount_school {
     my $mount_command=$ref_sophomorix_config->{'INI'}{'EXECUTABLES'}{'MOUNT'}.
                       " -t cifs -o user=".
                       $user.
-                      ",pass=\"".
-                      $smb_admin_pass.
-                      "\",domain=".
+                      ",domain=".
                       $ref_sophomorix_config->{'samba'}{'smb.conf'}{'global'}{'workgroup'}.
                       " ".
                       $smb_unc.
                       " ".
                       $mountpoint."/";
     print "COMMAND: $mount_command\n";
+    # mount.cifs reads the password from PASSWD, not from the command line
+    local $ENV{'PASSWD'}=$smb_admin_pass;
     system($mount_command);
 
     # Test if mount was successful
@@ -4338,7 +4341,9 @@ sub read_smb_net_conf_list {
 sub read_smb_domain_passwordsettings {
     my ($ref_sophomorix_config,$smb_admin_pass,$ref_result)=@_;
     &print_title("Asking domain passwordsettings from samba");
-    my $string=`samba-tool domain passwordsettings show --password='$smb_admin_pass' -U $DevelConf::sophomorix_AD_admin`;
+    # password in the environment, see smb_command
+    local $ENV{'PASSWD'}=$smb_admin_pass;
+    my $string=`samba-tool domain passwordsettings show -U $DevelConf::sophomorix_AD_admin`;
     my @lines=split(/\n/,$string);
     foreach my $line (@lines){
         my ($key,$value)=split(/:/,$line);
@@ -4593,13 +4598,17 @@ sub load_school_ini {
  	            } else {
                         # test if first part of configured value is a file and executable
                         my ($executable,@options)=split(/ +/,$filter_script);
-                        if (-f $executable and -x $executable and $executable=~m/^\//){
+                        my @stat=stat($executable);
+                        # runs as root: only plain words, and a script nobody else can change
+                        if (-f $executable and -x $executable and $executable=~m/^\// and
+                            $filter_script=~m/^[A-Za-z0-9_.\/=:,+ -]+$/ and
+                            $stat[4]==0 and ($stat[2] & 022)==0){
                             # first part of configured value is a file and executable
                             $ref_sophomorix_config->{'FILES'}{'USER_FILE'}{$filename}{FILTERSCRIPT}=$filter_script;
                         } else {
                             $ref_sophomorix_config->{'FILES'}{'USER_FILE'}{$filename}{FILTERSCRIPT}="ERROR_FILTERSCRIPT";
                             &result_sophomorix_add($ref_result,"ERROR",-1,$ref_parameter,
-                                "FILTERSCRIPT=".$filter_script." -> FILTERSCRIPT must be an absolute path to an executable script");
+                                "FILTERSCRIPT=".$filter_script." -> FILTERSCRIPT must be an absolute path to an executable script owned by root and writable only by root");
                         }
 			#exit;
                     }
@@ -5331,9 +5340,13 @@ sub log_script_start {
         }
 
         # change argument of option to xxxxxx if password is expected
-        if (exists $DevelConf::forbidden_log_options{$arg}){
+        if (exists $DevelConf::forbidden_log_options{$arg} or $arg=~m/^--passwd$/){
             $ { $ref_arguments }[$count]="xxxxxx";
             # $arguments[$count]="xxxxxx";
+        }
+        # --password=secret
+        if ($arg=~m/^(--pa[a-z]*)=/ and (exists $DevelConf::forbidden_log_options{$1} or $1 eq "--passwd")){
+            $arg="$1=xxxxxx";
         }
 
         if ($arg eq ""){
@@ -5663,13 +5676,13 @@ sub create_test_login {
     $surname_login=~s/\.//g; # remove dots
     $surname_login=~s/ //g;  # remove whitespace
     $surname_login=~tr/A-Z/a-z/; # only small letters
-    $surname_login=~s/[^a-zA-Z0-9]//; # ignore non a-z
+    $surname_login=~s/[^a-zA-Z0-9]//g; # ignore non a-z
 
     $firstname_login=~s/-//g; # remove minus
     $firstname_login=~s/\.//g; # remove dots
     $firstname_login=~s/ //g;  # remove whitespace
     $firstname_login=~tr/A-Z/a-z/; # only small letters
-    $firstname_login=~s/[^a-zA-Z0-9]//; # ignore non a-z
+    $firstname_login=~s/[^a-zA-Z0-9]//g; # ignore non a-z
 
     my $login_name_to_check;
     if ($login_wish eq "---"){
@@ -5695,6 +5708,10 @@ sub create_test_login {
         my $login_separator=$ref_sophomorix_config->{'FILES'}{'USER_FILE'}{$file}{'LOGIN_SEPARATOR'};
         if (not defined $login_separator){
             $login_separator="";
+        }
+        if (not $login_separator=~m/\A[._-]?\z/){
+            my $error_message="LOGIN_SEPARATOR '".$login_separator."' of '".$file."' may only be one of . _ -";
+            return ("---",$error_message);
         }
         if ($login_part_1 ne "" and $login_part_2 ne "" and $login_separator ne ""){
             # insert the configured separator only between two non-empty parts
@@ -5734,7 +5751,9 @@ sub create_test_login {
         if (not defined $login_maxlen or $login_maxlen eq ""){
             $login_maxlen=20;
         }
-        if (not $login_wish=~m/$login_regex/){
+        if (not $login_wish=~m/$login_regex/ or not $login_wish=~m/\A[A-Za-z0-9._-]+\z/){
+            # LOGIN_REGEX can widen nothing beyond these characters: logins
+            # are passed to smbclient, samba-tool and chown
 #	    my $error_message="'".$login_wish."' contains invalid characters for a login name! (Allowed pattern: $login_regex) ".
 #                              "| $file LINE $line_num: $ref_users_file->{$file}{'identifier_ascii'}{$identifier_ascii}{LINE_OLD}";
 	    my $error_message="'".$login_wish."' contains invalid characters for a login name! (Allowed pattern: ".$login_regex.") ".
@@ -5774,6 +5793,14 @@ sub create_test_login {
         $login_check_ok=$login_wish;
     }
 
+    # Whichever way the login was found: logins are passed to smbclient,
+    # samba-tool and other commands
+    if (not $login_check_ok=~m/\A[A-Za-z0-9._-]+\z/){
+        my $error_message="'".$login_check_ok."' contains invalid characters for a login name! ".
+                          "| $file LINE $line_num";
+        return ("---",$error_message);
+    }
+
     # the found loginname is added to the forbidden logins from now on
     $ref_forbidden_logins->{'FORBIDDEN'}{$login_check_ok}="new";
     return ($login_check_ok,"---");
@@ -5806,11 +5833,55 @@ sub backup_auk_file {
 
 # run smb commands
 sub smbpasswd_command {
-    my ($smb_command)=@_;
-    my $smb_command_out=`$smb_command 2>&1`; # redirect STDERR to STDOUT
-    my $smb_command_return=${^CHILD_ERROR_NATIVE}; # return of value of last command
-    my @returned_lines=split("\n",$smb_command_out);
+    # Without a shell: the password goes to smbpasswd on stdin, a quote in it
+    # must not end up as a command
+    my ($smbpasswd,$user,$password)=@_;
+    my ($in,$out);
+    my $pid=eval { open3($in, $out, undef, $smbpasswd, "-U", $user, "-s") };
+    if (not $pid){
+        return (127<<8,"$smbpasswd could not be started");
+    }
+    local $SIG{PIPE}='IGNORE';
+    print $in "$password\n$password\n";
+    close($in);
+    my @returned_lines=<$out>;
+    chomp(@returned_lines);
+    waitpid($pid,0);
+    my $smb_command_return=${^CHILD_ERROR_NATIVE};
     return ($smb_command_return,@returned_lines);
+}
+
+
+
+sub run_quiet {
+    # Run a command without a shell, output discarded, returns the exit status
+    my @command=@_;
+    my ($in,$out);
+    my $pid=eval { open3($in, $out, undef, @command) };
+    if (not $pid){
+        return 127<<8;
+    }
+    close($in);
+    my @ignored=<$out>;
+    waitpid($pid,0);
+    return $?;
+}
+
+
+
+sub read_command {
+    # Run a command without a shell and return its output
+    my @command=@_;
+    my $fh;
+    if (not open($fh, "-|", @command)){
+        # like a shell which cannot find the command
+        $?=127<<8;
+        return "";
+    }
+    local $/;
+    my $output=<$fh>;
+    close($fh);
+    return defined $output ? $output : "";
 }
 
 
@@ -5821,9 +5892,13 @@ sub smb_command {
     # $smb_display_command contains: ****** (6 asterisks) as password placeholder
     # $smb_admin_pass replaces ******
     my $smb_command=$smb_display_command;
- 
-    # assemble real command
-    $smb_command=~s/\*\*\*\*\*\*/$smb_admin_pass/;
+
+    # The password goes to the environment: smbclient, smbcacls, smbcquotas
+    # and samba-tool read PASSWD. On the command line every local user
+    # could read it in the process list.
+    $smb_command=~s/%'\*\*\*\*\*\*'//g;
+    $smb_command=~s/ ?--password='\*\*\*\*\*\*'//g;
+    local $ENV{'PASSWD'}=$smb_admin_pass;
 
     ############################################################
     # run the command
@@ -6032,7 +6107,9 @@ sub NTACL_set_file {
 
     # assemble real command
     my $smbcacls_command=$smbcacls_display_command;
-    $smbcacls_command=~s/\*\*\*\*\*\*/$smb_admin_pass/;
+    # the password in the environment, see smb_command
+    $smbcacls_command=~s/%'\*\*\*\*\*\*'//;
+    local $ENV{'PASSWD'}=$smb_admin_pass;
     ############################################################
     # run the command
     $smbcacls_out=`$smbcacls_command`;
@@ -6172,16 +6249,24 @@ sub get_plain_password {
         # below.
         my $words = $ref_sophomorix_config->{'FILES'}{'USER_FILE'}{$file}{'DICE_WORDS'};
         my $lang  = $ref_sophomorix_config->{'FILES'}{'USER_FILE'}{$file}{'DICE_LANG'};
-        my $sepopt="";
-        if ($ref_sophomorix_config->{'FILES'}{'USER_FILE'}{$file}{'DICE_SEPARATOR'} ne "") {
-            $sepopt="-d '$ref_sophomorix_config->{'FILES'}{'USER_FILE'}{$file}{'DICE_SEPARATOR'}'";
+        my $separator=$ref_sophomorix_config->{'FILES'}{'USER_FILE'}{$file}{'DICE_SEPARATOR'};
+        # school.conf values, a school administrator may change them
+        if (not $words=~m/^[0-9]{1,2}$/ or not $lang=~m/^[A-Za-z0-9_][A-Za-z0-9_-]*$/ or
+            not $separator=~m/\A[!-~]{0,8}\z/){
+            die "Error: invalid DICE_WORDS, DICE_LANG or DICE_SEPARATOR in the configuration of $file\n";
         }
-        my $capsopt="";
+        my @options=("-n", $words, "-w", $lang);
+        if ($separator ne "") {
+            push @options, "-d", $separator;
+        }
         if ($ref_sophomorix_config->{'FILES'}{'USER_FILE'}{$file}{'DICE_CAPS'} eq $ref_sophomorix_config->{'INI'}{'VARS'}{'BOOLEAN_FALSE'}) {
-            $capsopt="--no-caps"
+            push @options, "--no-caps";
         }
         do {
-            $password=`diceware $sepopt $capsopt -n $words -w $lang`;
+            $password=&read_command("diceware",@options);
+            if ($password eq "" and $?==0){
+                die "Error: diceware returned no password\n";
+            }
             my $rc = $?>>8;
             if ($rc != 0) {
                 die "Error: diceware terminated with rc $rc\n";

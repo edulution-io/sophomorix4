@@ -246,8 +246,8 @@ my $ref_encoding_check_results;
 # cp or filter temporary 
 if ($filter_script eq "---"){
     print "cp, not filtering\n";
-    system("mkdir -p $tmp_dir");
-    system("cp '$newfile_abs' $tmp")
+    system("mkdir", "-p", $tmp_dir);
+    system("cp", $newfile_abs, $tmp);
 } elsif ($filter_script eq "ERROR_FILTERSCRIPT"){
     # this will never happen. The config check checks already if the configured script is existing and executable
     print "\nERROR: The configured Filter is not an executable script:\n";
@@ -259,10 +259,11 @@ if ($filter_script eq "---"){
 } else {
     # filter to tmp
     print "filtering, not cp\n";
-    system("mkdir -p $tmp_dir");
+    system("mkdir", "-p", $tmp_dir);
     my $command="$filter_script '$newfile_abs' $tmp";
     print "$command\n";
-    system("$filter_script '$newfile_abs' $tmp");
+    # without a shell, the file name stays one argument
+    system(split(/ +/,$filter_script), $newfile_abs, $tmp);
 }
 
 
@@ -323,10 +324,10 @@ if ($enc eq "unknown" or ($ref_encoding_check_results->{$tmp}{'SURE'} ne "TRUE")
 # do it
 
 my $mkdir_command_1="mkdir -p $DevelConf::path_log_newfiles"."/".$target_school;
-system($mkdir_command_1);
+system("mkdir", "-p", "$DevelConf::path_log_newfiles/$target_school");
 
 my $mkdir_command_2="mkdir -p $DevelConf::path_log_etcfiles"."/".$target_school;
-system($mkdir_command_2);
+system("mkdir", "-p", "$DevelConf::path_log_etcfiles/$target_school");
 
 print "\n";
 
@@ -336,7 +337,7 @@ if (-e $target and $test_only==0){
     my $command_1="cp $target $etcfile_log";
     print "1) Logging old etcfile $name:\n";
     print "   $command_1\n";
-    system($command_1);
+    system("cp", $target, $etcfile_log);
 } else {
     print "1) NO file to log: $target\n";
 }
@@ -346,7 +347,7 @@ if (-e $target and $test_only==0){
 my $command_2="cp $newfile_abs $newfile_log";
 print "2) Logging newfile as *.orig:\n";
 print "   $command_2\n";
-system($command_2);
+system("cp", $newfile_abs, $newfile_log);
 
 
 # 3) *.filter or NOT to *.filter
@@ -354,12 +355,12 @@ if ($filter_script eq "---"){
     print "3) NOT filtering ($filter_script), just logging as *.filter:\n";
     my $command_3="cp $newfile_abs $newfile_log_filter";
     print "   $command_3\n";
-    system($command_3);
+    system("cp", $newfile_abs, $newfile_log_filter);
 } else {
     print "3) Logging(moving) temporary filtered file as *.filter\n";
     my $command_3="mv $tmp $newfile_log_filter";
     print "   $command_3\n";
-    system($command_3);
+    system("mv", $tmp, $newfile_log_filter);
 }
 
 
@@ -368,12 +369,12 @@ if ($enc eq "UTF8" and $ref_encoding_check_results->{$tmp}{'SURE'} eq "TRUE"){
     my $command_4="cp $newfile_log_filter $newfile_log_utf8";
     print "4) File is $enc: just logging filtered file as *.filter.utf8:\n";
     print "   $command_4\n";
-    system($command_4);
+    system("cp", $newfile_log_filter, $newfile_log_utf8);
 } else {
     my $command_4="iconv -f $enc -t UTF8 -o $newfile_log_utf8 $newfile_log_filter";
     print "4) File is $enc: converting to UTF8 as *.filter.utf8:\n";
     print "   $command_4\n";
-    system($command_4);
+    system("iconv", "-f", $enc, "-t", "UTF8", "-o", $newfile_log_utf8, $newfile_log_filter);
 }
 
 if ($test_only==1){
@@ -390,7 +391,7 @@ if ($test_only==1){
 my $command_5="cp $newfile_log_utf8 $target";
 print "5) Install filtered utf8 file in /etc:\n";
 print "   $command_5\n";
-system($command_5);
+system("cp", $newfile_log_utf8, $target);
 
 
 # 6) delete newfile
@@ -398,7 +399,7 @@ if ($keep_file==0){
     my $command_6="rm $newfile_abs";
     print "6) Deleting newfile:\n";
     print "   $command_6\n";
-    system($command_6);
+    system("rm", $newfile_abs);
 } else {
     print "6) NOT deleting newfile because of option --keep-file:\n";
     print "   $newfile_abs\n";

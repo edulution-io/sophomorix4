@@ -4,4 +4,5 @@
 # WORKS: --user=administrator
 # WORKS: --simple-bind-dn="cn=Administrator,cn=Users,dc=linuxmuster,dc=local"
 
-ldbsearch -H ldap://localhost --sign --encrypt --simple-bind-dn="cn=Administrator,cn=Users,dc=linuxmuster,dc=local"  --password=`cat /etc/linuxmuster/.secret/administrator` -b "OU=SCHOOLS,DC=linuxmuster,DC=local" "sAMAccountName=$1" dn givenName sn sAMAccountName sophomorixAdminclass sophomorixFirstnameASCII sn sophomorixSurnameASCII
+# the password in the environment, not on the command line
+PASSWD=$(cat /etc/linuxmuster/.secret/administrator) ldbsearch -H ldap://localhost --sign --encrypt --simple-bind-dn="cn=Administrator,cn=Users,dc=linuxmuster,dc=local"  -b "OU=SCHOOLS,DC=linuxmuster,DC=local" "sAMAccountName=$1" dn givenName sn sAMAccountName sophomorixAdminclass sophomorixFirstnameASCII sn sophomorixSurnameASCII
