@@ -211,6 +211,8 @@ my $info=0;
 my $level=0;
 my $json=0;
 my %Match=();
+# classes of the user files: school -> class -> "file (Line: n)"
+my %classes_in_files=();
 
 my $dump_matches=0;
 my $dump_files=0;
@@ -683,6 +685,29 @@ if ($dump_ad==1){
 }
 
 
+
+# A class becomes a group with the class name as sAMAccountName, which is
+# unique across users and groups: a class named like an existing user gets
+# no group, and its students no shares
+foreach my $school_class (sort keys %classes_in_files){
+    foreach my $class (sort keys %{ $classes_in_files{$school_class} }){
+        my $group_token=&AD_get_name_tokened($class,$school_class,"adminclass");
+        if (exists $ref_AD_check->{'LOOKUP'}{'nongroup_BY_lc_sAMAccountName'}{lc($group_token)}){
+            &result_sophomorix_add(\%sophomorix_result,"ERROR",-1,\@arguments,
+                "Class $class in $classes_in_files{$school_class}{$class}: ".
+                "the group name $group_token is used by another object ".
+                "($ref_AD_check->{'LOOKUP'}{'nongroup_BY_lc_sAMAccountName'}{lc($group_token)}) ".
+                "(Solution: Map classname '$class' to another name)");
+        }
+        # new logins of this run must not take the name of a new class
+        # (logins are lower case, sAMAccountName is case insensitive)
+        my $reserved=lc($group_token);
+        if (not exists $ref_AD_check->{'FORBIDDEN'}{$reserved}){
+            $ref_AD_check->{'FORBIDDEN'}{$reserved}="$reserved forbidden, $reserved is a class in the user files";
+        }
+    }
+}
+&result_sophomorix_check_exit(\%sophomorix_result,\%sophomorix_config,$json);
 
 my ($ref_login_avoid) = &get_login_avoid(\%sophomorix_config);
 # --dump-login-avoid
@@ -2297,6 +2322,10 @@ sub analyze_user_line {
 	$Match{$school}{'ACTION'}{$line_new}{'inject'}=$injected;
 
         push @{ $Match{$school}{'lines_with_filename'} }, $filename."::".$line_new;
+        # only lines that passed all checks
+        if (not exists $classes_in_files{$school}{$class}){
+            $classes_in_files{$school}{$class}="$filename (Line: $count)";
+        }
     }
 }
 

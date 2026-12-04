@@ -387,6 +387,17 @@ while(<SOPHOMORIXADD>){
                       sophomorix_result=>\%sophomorix_result,
                     });
 
+    # a user without class group would have no shares
+    my ($count_group)=&AD_object_search($ldap,$root_dse,"group",$group_token);
+    if ($count_group==0){
+        my $message="$login_check_ok not added: group $group_token of class $class_group does not exist";
+        print "\nERROR: $message\n\n";
+        &result_sophomorix_add(\%sophomorix_result,"ERROR",-1,"",$message);
+        pop @users_for_quota;
+        $user_count--;
+        next;
+    }
+
     &AD_user_create({ldap=>$ldap,
                      root_dse=>$root_dse, 
                      root_dns=>$root_dns, 

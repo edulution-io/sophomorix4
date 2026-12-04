@@ -352,6 +352,18 @@ while(<USERUPDATE>){
     $user_count++;
     my ($count,$dn,$cn)=&AD_object_search($ldap,$root_dse,"user",$user);
 
+    # The home directory follows the class: set it only after the move
+    # worked, else it points to a class the user is not in
+    my $move_needed=($school_new ne "---" or $class_new ne "---" or $role_new ne "---");
+    my $homedirectory_after_move="---";
+    my $homedirectory_rel_after_move="---";
+    if ($move_needed){
+        $homedirectory_after_move=$homedirectory_new;
+        $homedirectory_rel_after_move=$homedirectory_new_rel;
+        $homedirectory_new="---";
+        $homedirectory_new_rel="---";
+    }
+
     if ($unid_new ne "---" or 
         $surname_ascii_new ne "---" or 
         $firstname_ascii_new ne "---" or 
@@ -402,7 +414,7 @@ while(<USERUPDATE>){
     }
 
     # test if user must be moved
-    if ($school_new ne "---" or $class_new ne "---" or $role_new ne "---"){
+    if ($move_needed){
         if ($school_new eq "---"){
             $school_new=$school_old;
         }
@@ -416,7 +428,7 @@ while(<USERUPDATE>){
         my $group_token_old=&AD_get_name_tokened($class_old,$school_old,"adminclass");
         my $group_token_new=&AD_get_name_tokened($class_new,$school_new,"adminclass");
         # move the user
-        &AD_user_move({ldap=>$ldap,
+        my $moved=&AD_user_move({ldap=>$ldap,
                        root_dse=>$root_dse,
                        root_dns=>$root_dns,
                        user=>$user,
@@ -436,6 +448,28 @@ while(<USERUPDATE>){
                        sophomorix_config=>\%sophomorix_config,
                        sophomorix_result=>\%sophomorix_result,
                       });
+        if (not $moved){
+            # AD_user_move reported the error; class, role, groups and
+            # home are unchanged (the other attributes above may be updated)
+            $user_count--;
+            next;
+        }
+        if ($homedirectory_after_move ne "---" or $homedirectory_rel_after_move ne "---"){
+            # the move changed the dn
+            my ($count_moved,$dn_moved)=&AD_object_search($ldap,$root_dse,"user",$user);
+            &AD_user_update({ldap=>$ldap,
+                             root_dse=>$root_dse,
+                             dn=>$dn_moved,
+                             user=>$user,
+                             homedirectory=>$homedirectory_after_move,
+                             homedirectory_rel=>$homedirectory_rel_after_move,
+                             user_count=>$user_count,
+                             max_user_count=>$max_user_count,
+                             json=>$json,
+                             sophomorix_config=>\%sophomorix_config,
+                             sophomorix_result=>\%sophomorix_result,
+                           });
+        }
         if ($role_new ne $role_old){
             # add new role membership
             my $rolegroup_new="role-".$role_new;

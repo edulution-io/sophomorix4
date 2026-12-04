@@ -3824,15 +3824,18 @@ sub AD_user_move {
     # fetch the dn (where the object really is)
     my ($count,$dn,$rdn)=&AD_object_search($ldap,$root_dse,"user",$user);
     if ($count==0){
-        print "\nWARNING: $user not found in ldap, skipping\n\n";
-        next;
+        my $message="$user not found in ldap, not moved";
+        print "\nERROR: $message\n\n";
+        &Sophomorix::SophomorixBase::result_sophomorix_add($ref_sophomorix_result,"ERROR",-1,"",$message);
+        return 0;
     }
+    # A missing old group must not stop the move: the move is what repairs
+    # a user whose class group could never be created
     my ($count_group_old,
         $dn_group_old,
         $rdn_group_old)=&AD_object_search($ldap,$root_dse,"group",$group_old);
     if ($count_group_old==0){
-        print "\nWARNING: Group $group_old not found in ldap, skipping\n\n";
-        next;
+        print "\nWARNING: Group $group_old not found in ldap, moving $user anyway\n\n";
     }
     if($Conf::log_level>=1){
         print "\n";
@@ -3885,6 +3888,14 @@ sub AD_user_move {
                       sophomorix_config=>$ref_sophomorix_config,
                       sophomorix_result=>$ref_sophomorix_result,
                     });
+    # change nothing if the new group is not there
+    my ($count_group_new)=&AD_object_search($ldap,$root_dse,"group",$group_new);
+    if ($count_group_new==0){
+        my $message="Group $group_new does not exist, $user not moved";
+        print "\nERROR: $message\n\n";
+        &Sophomorix::SophomorixBase::result_sophomorix_add($ref_sophomorix_result,"ERROR",-1,"",$message);
+        return 0;
+    }
 
     # update user entry
     my $mesg = $ldap->modify( $dn,
@@ -3914,16 +3925,18 @@ sub AD_user_move {
 
     # remove user from old group
     my ($count_oldclass,$dn_oldclass,$cn_oldclass,$info_oldclass)=&AD_object_search($ldap,$root_dse,"group",$group_old);
-    my @old_members_oldgroup = &AD_dn_fetch_multivalue($ldap,$root_dse,$dn_oldclass,"sophomorixMembers");
-    my @members_oldgroup = &Sophomorix::SophomorixBase::remove_from_list($user,@old_members_oldgroup);
-    my $members_oldgroup=join(",",@members_oldgroup);
-    &AD_group_update({ldap=>$ldap,
-                      root_dse=>$root_dse,
-                      dn=>$dn_oldclass,
-                      type=>"adminclass",
-                      members=>$members_oldgroup,
-                      sophomorix_config=>$ref_sophomorix_config,
-                    });
+    if ($count_oldclass > 0){
+        my @old_members_oldgroup = &AD_dn_fetch_multivalue($ldap,$root_dse,$dn_oldclass,"sophomorixMembers");
+        my @members_oldgroup = &Sophomorix::SophomorixBase::remove_from_list($user,@old_members_oldgroup);
+        my $members_oldgroup=join(",",@members_oldgroup);
+        &AD_group_update({ldap=>$ldap,
+                          root_dse=>$root_dse,
+                          dn=>$dn_oldclass,
+                          type=>"adminclass",
+                          members=>$members_oldgroup,
+                          sophomorix_config=>$ref_sophomorix_config,
+                        });
+    }
     # add user to new group 
     my ($count_newclass,$dn_newclass,$cn_newclass,$info_newclass)=&AD_object_search($ldap,$root_dse,"group",$group_new);
     my @old_members_newgroup = &AD_dn_fetch_multivalue($ldap,$root_dse,$dn_newclass,"sophomorixMembers");
@@ -4013,6 +4026,7 @@ sub AD_user_move {
     }
     &Sophomorix::SophomorixBase::print_title("Moving user $user ($user_count),(end)");
     print "\n";
+    return 1;
 }
 
 
@@ -4425,6 +4439,26 @@ sub AD_create_school_groups {
         }
     }
 }
+
+
+sub AD_sam_owner {
+    # returns "" if no object has this sAMAccountName,
+    # else the dn of the object that has it
+    my ($ldap,$root_dse,$sam) = @_;
+    my $mesg = $ldap->search(
+                      base   => $root_dse,
+                      scope => 'sub',
+                      filter => "(sAMAccountName=".escape_filter_value($sam).")",
+                      attr => ['sAMAccountName']
+                            );
+    &AD_debug_logdump($mesg,2,(caller(0))[3]);
+    if ($mesg->code==0 and $mesg->count > 0){
+        my ($entry,@entries) = $mesg->entries;
+        return $entry->dn();
+    }
+    return "";
+}
+
 
 
 sub AD_object_search {
@@ -5386,6 +5420,11 @@ sub AD_get_AD_for_check {
        }
 
        $AD{'FORBIDDEN'}{$sam}=$forbidden_warn;
+       if (not defined $type){
+           # not a sophomorix group: a class must not get this name
+           # (sAMAccountName is case insensitive)
+           $AD{'LOOKUP'}{'nongroup_BY_lc_sAMAccountName'}{lc($sam)}=$forbidden_warn;
+       }
        #print "$sam: $forbidden_warn\n";
     }
 
@@ -8562,6 +8601,7 @@ sub AD_group_create {
     my $ref_room_macs = $arg_ref->{sophomorixRoomMACs};
     my $ref_room_computers = $arg_ref->{sophomorixRoomComputers};
     my $ref_sophomorix_config = $arg_ref->{sophomorix_config};
+    my $ref_sophomorix_result = $arg_ref->{sophomorix_result};
 
     if (not defined $joinable){
         $joinable="FALSE";    
@@ -8632,6 +8672,18 @@ sub AD_group_create {
 
     my ($count,$dn_exist,$cn_exist)=&AD_object_search($ldap,$root_dse,"group",$group);
     if ($count==0){
+        # sAMAccountName is unique across users, groups and computers: if a
+        # user already has the name, the add fails and every later step
+        # (members, shares) would work on a group that is not there
+        my $sam_owner=&AD_sam_owner($ldap,$root_dse,$group);
+        if ($sam_owner ne ""){
+            my $message="Group $group cannot be created, the name is used by $sam_owner";
+            print "\nERROR: $message\n\n";
+            if (defined $ref_sophomorix_result){
+                &Sophomorix::SophomorixBase::result_sophomorix_add($ref_sophomorix_result,"ERROR",-1,"",$message);
+            }
+            return;
+        }
         # adding the group
         if (not defined $gidnumber_migrate){
             $gidnumber_migrate="---";
