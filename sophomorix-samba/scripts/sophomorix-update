@@ -262,6 +262,7 @@ while(<USERUPDATE>){
         next;
     }
     chomp();
+    my $queue_line=$_;
     my ($user,
         $unid_old,
         $unid_new,
@@ -451,6 +452,8 @@ while(<USERUPDATE>){
         if (not $moved){
             # AD_user_move reported the error; class, role, groups and
             # home are unchanged (the other attributes above may be updated)
+            # still to update, once the cause is fixed
+            print STILLTOUPDATE "$queue_line\n";
             $user_count--;
             next;
         }

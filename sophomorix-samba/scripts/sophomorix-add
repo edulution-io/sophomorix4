@@ -52,6 +52,7 @@ use Sophomorix::SophomorixSambaAD qw(
                                  AD_get_name_tokened
                                  AD_dn_fetch_multivalue
                                  AD_object_search
+                                 AD_class_group_exists
                                  AD_get_passwd
                                     );
 
@@ -254,6 +255,7 @@ while(<SOPHOMORIXADD>){
     }
 
     chomp();
+    my $queue_line=$_;
     my ($file,
         $class_group,
         $identifier,
@@ -388,11 +390,12 @@ while(<SOPHOMORIXADD>){
                     });
 
     # a user without class group would have no shares
-    my ($count_group)=&AD_object_search($ldap,$root_dse,"group",$group_token);
-    if ($count_group==0){
+    if (not &AD_class_group_exists($ldap,$root_dse,$group_token,$school)){
         my $message="$login_check_ok not added: group $group_token of class $class_group does not exist";
         print "\nERROR: $message\n\n";
         &result_sophomorix_add(\%sophomorix_result,"ERROR",-1,"",$message);
+        # still to add, once the class is fixed
+        print STILLTOADD "$queue_line\n";
         pop @users_for_quota;
         $user_count--;
         next;

@@ -689,10 +689,12 @@ if ($dump_ad==1){
 # A class becomes a group with the class name as sAMAccountName, which is
 # unique across users and groups: a class named like an existing user gets
 # no group, and its students no shares
+my $class_collisions=0;
 foreach my $school_class (sort keys %classes_in_files){
     foreach my $class (sort keys %{ $classes_in_files{$school_class} }){
         my $group_token=&AD_get_name_tokened($class,$school_class,"adminclass");
         if (exists $ref_AD_check->{'LOOKUP'}{'nongroup_BY_lc_sAMAccountName'}{lc($group_token)}){
+            $class_collisions++;
             &result_sophomorix_add(\%sophomorix_result,"ERROR",-1,\@arguments,
                 "Class $class in $classes_in_files{$school_class}{$class}: ".
                 "the group name $group_token is used by another object ".
@@ -706,6 +708,12 @@ foreach my $school_class (sort keys %classes_in_files){
             $ref_AD_check->{'FORBIDDEN'}{$reserved}="$reserved forbidden, $reserved is a class in the user files";
         }
     }
+}
+if ($class_collisions>0){
+    # not 0, so that a calling script does not go on with sophomorix-add
+    $sophomorix_result{'JSONCOMMENT'}="Configuration check failed";
+    &result_sophomorix_print(\%sophomorix_result,\%sophomorix_config,$json);
+    exit 1;
 }
 &result_sophomorix_check_exit(\%sophomorix_result,\%sophomorix_config,$json);
 
