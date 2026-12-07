@@ -136,10 +136,20 @@ my %sophomorix_result=&result_sophomorix_init("sophomorix-check");
 &check_options($testopt,\%sophomorix_result,$json);
 
 # Names only: they become file names in PRINT_PATH and parts of the LaTeX
-# and smbclient commands
-foreach my $name ($school, $caller, $caller_copy, $project, split(/,/,$class // ""), split(/,/,$user // "")){
-    if (defined $name and $name ne "" and not $name=~m/\A[A-Za-z0-9][A-Za-z0-9._-]*\z/){
+# and smbclient commands. Classes and users are not checked here: they must
+# exist in the AD, where CLASSNAME_MAP can give a class any name, and the
+# file name is derived from them below.
+foreach my $name ($school, $caller, $caller_copy, $project){
+    if (defined $name and $name ne "" and not $name=~m/\A[A-Za-z0-9_][A-Za-z0-9._-]*\z/){
         print "\nERROR: invalid name '$name' (allowed: A-Z a-z 0-9 . _ -)\n\n";
+        exit 88;
+    }
+}
+# '5a,' or ',' would select nothing, or less than asked for
+foreach my $list ([$class,"class"], [$user,"user"]){
+    my ($value,$option)=@{ $list };
+    if (defined $value and $value ne "" and grep { $_ eq "" } split(/,/,$value,-1)){
+        print "\nERROR: empty name in --$option '$value'\n\n";
         exit 88;
     }
 }
@@ -314,7 +324,9 @@ if ($caller_copy ne ""){
     $caller_filename_part="-"."$caller_copy";
 }
 
-# assemble file basename
+# assemble file basename: a class can have any name (CLASSNAME_MAP)
+$class_filename_part=~s/[^A-Za-z0-9._-]/_/g;
+$class_filename_part=~s/\A[.-]/_/;
 $output_file_basename="$class_filename_part"."$caller_filename_part";
 
 # template num options
@@ -588,6 +600,13 @@ sub remove_old_output {
 
 
 
+sub remove_output_after_failure {
+    # The .log explains the failure, everything else of the run goes
+    &remove_old_output("dvi",grep { $_ ne "log" } @latex_aux_files);
+}
+
+
+
 sub pdflatex {
     # an old .ps or .dvi of a latex run would be copied with --caller-copy
     &remove_old_output("dvi","ps","pdf",@latex_aux_files);
@@ -599,6 +618,7 @@ sub pdflatex {
     system($pdflatex_command); # 2x, to create table of contents correctly
     if (not -s "$sophomorix_config{'INI'}{'LATEX'}{'PRINT_PATH'}/$output_file_basename.pdf"){
         unlink "$sophomorix_config{'INI'}{'LATEX'}{'PRINT_PATH'}/$output_file_basename.pdf";
+        &remove_output_after_failure;
         $build_error="pdflatex could not create $output_file_basename.pdf";
         return;
     }
@@ -631,6 +651,8 @@ sub latex {
     my $ps_file="$sophomorix_config{'INI'}{'LATEX'}{'PRINT_PATH'}/$output_file_basename.ps";
     if (not -s $ps_file or not -r $ps_file){
         # ps2pdf would turn the missing input into an empty page
+        unlink $ps_file;
+        &remove_output_after_failure;
         $build_error="dvips could not create $output_file_basename.ps";
         return;
     }
@@ -661,6 +683,7 @@ sub latex {
     my $pdf_file="$sophomorix_config{'INI'}{'LATEX'}{'PRINT_PATH'}/$output_file_basename.pdf";
     if ($pipe_status != 0 or not defined $ps2pdf_status or $ps2pdf_status ne "0" or -z $pdf_file){
         unlink $pdf_file;
+        &remove_output_after_failure;
         $build_error="ps2pdf could not convert $output_file_basename.ps (exit status: $ps2pdf_status)";
         return;
     }
