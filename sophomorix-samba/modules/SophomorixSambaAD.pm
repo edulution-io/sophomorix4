@@ -3927,6 +3927,28 @@ sub AD_user_move {
                       }
                );
     &AD_debug_logdump($mesg,2,(caller(0))[3]);
+    if ($mesg->code){
+        # the files are at the new path already: back to where the user is
+        my $message="$user not moved: the AD refused the change (".$mesg->error.")";
+        print "\nERROR: $message\n\n";
+        &Sophomorix::SophomorixBase::result_sophomorix_add($ref_sophomorix_result,"ERROR",-1,"",$message);
+        my $home_back=&AD_user_move_home({user=>$user,
+                                          root_dns=>$root_dns,
+                                          school_old=>$school_new,
+                                          school_new=>$school_old,
+                                          smb_rel_path_old=>$smb_rel_path_new,
+                                          smb_rel_path_new=>$smb_rel_path_old,
+                                          unix_home_old=>$unix_home_new,
+                                          unix_home_new=>$unix_home_old,
+                                          smb_admin_pass=>$smb_admin_pass,
+                                          sophomorix_config=>$ref_sophomorix_config,
+                                          sophomorix_result=>$ref_sophomorix_result,
+                                        });
+        if (not $home_back){
+            print "\nERROR: the home of $user stays at $smb_rel_path_new, please move it back by hand\n\n";
+        }
+        return 0;
+    }
     print "Logging user move\n";
     my $update_log_string="\"GROUP:".$group_old."->".$group_new.",ROLE:".$role_old."->".$role_new."\"";
     &Sophomorix::SophomorixBase::log_user_update({sAMAccountName=>$user,
@@ -4471,7 +4493,9 @@ sub AD_class_group_exists {
 
 
 sub AD_smb_path_exists {
-    # 1 if the path exists on the share, 0 else
+    # 1 if the path exists on the share, 0 if it does not, -1 if smbclient
+    # could not tell (logon, connection, ...): a failed check must not be
+    # taken for a missing home
     my ($root_dns,$share,$rel_path,$smb_admin_pass,$ref_sophomorix_config) = @_;
     my $command=$ref_sophomorix_config->{'INI'}{'EXECUTABLES'}{'SMBCLIENT'}.
         " -U ".$DevelConf::sophomorix_file_admin.
@@ -4479,7 +4503,15 @@ sub AD_smb_path_exists {
     # the password goes to the environment, not to the process list
     local $ENV{'PASSWD'}=$smb_admin_pass;
     my $out=`$command`;
-    return ($? == 0 and not $out=~m/NT_STATUS_/) ? 1 : 0;
+    if ($out=~m/NT_STATUS_(NO_SUCH_FILE|OBJECT_NAME_NOT_FOUND|OBJECT_PATH_NOT_FOUND)/){
+        return 0;
+    }
+    if ($? == 0 and not $out=~m/NT_STATUS_/){
+        return 1;
+    }
+    my ($status)=$out=~m/(NT_STATUS_\w+)/;
+    print "   * smbclient could not check //$root_dns/$share/$rel_path (".($status // "exit ".($? >> 8)).")\n";
+    return -1;
 }
 
 
@@ -4506,9 +4538,14 @@ sub AD_user_move_home {
         if ($smb_rel_path_old eq $smb_rel_path_new){
             return 1;
         }
+        # SMB is case insensitive: for 8A -> 8a the new path is the old home
+        my $case_only=(lc($smb_rel_path_old) eq lc($smb_rel_path_new));
         my $old_exists=&AD_smb_path_exists($root_dns,$school_old,$smb_rel_path_old,$smb_admin_pass,$ref_sophomorix_config);
-        my $new_exists=&AD_smb_path_exists($root_dns,$school_old,$smb_rel_path_new,$smb_admin_pass,$ref_sophomorix_config);
-        if ($new_exists){
+        my $new_exists=$case_only ? 0 :
+            &AD_smb_path_exists($root_dns,$school_old,$smb_rel_path_new,$smb_admin_pass,$ref_sophomorix_config);
+        if ($old_exists==-1 or $new_exists==-1){
+            $error="the homes could not be checked on //$root_dns/$school_old";
+        } elsif ($new_exists){
             $error="$smb_rel_path_new exists already on //$root_dns/$school_old";
         } elsif (not $old_exists){
             print "   * WARNING: $user has no home at $smb_rel_path_old, a new one is created\n";
@@ -4520,7 +4557,7 @@ sub AD_user_move_home {
                 " -U ".$DevelConf::sophomorix_file_admin."%'******'".
                 " //$root_dns/$school_old -c 'rename \"$smb_rel_path_old\" \"$smb_rel_path_new\"'";
             &Sophomorix::SophomorixBase::smb_command($smbclient_command,$smb_admin_pass);
-            if (not &AD_smb_path_exists($root_dns,$school_old,$smb_rel_path_new,$smb_admin_pass,$ref_sophomorix_config)){
+            if (&AD_smb_path_exists($root_dns,$school_old,$smb_rel_path_new,$smb_admin_pass,$ref_sophomorix_config)!=1){
                 $error="$smb_rel_path_old could not be moved to $smb_rel_path_new on //$root_dns/$school_old";
             }
         }
