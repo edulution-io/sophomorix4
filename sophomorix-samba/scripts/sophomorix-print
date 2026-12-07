@@ -324,7 +324,11 @@ if ($caller_copy ne ""){
     $caller_filename_part="-"."$caller_copy";
 }
 
-# assemble file basename: a class can have any name (CLASSNAME_MAP)
+# assemble file basename: a class can have any name (CLASSNAME_MAP).
+# Known limit, like #13: this is not unique, 'a b' and 'a_b' both become
+# a_b, and a class called user, add or multiclass shares the name of those
+# runs; with the same caller one run then replaces the files of the other.
+# Changing the names would change the files teachers get.
 $class_filename_part=~s/[^A-Za-z0-9._-]/_/g;
 $class_filename_part=~s/\A[.-]/_/;
 $output_file_basename="$class_filename_part"."$caller_filename_part";
@@ -601,8 +605,9 @@ sub remove_old_output {
 
 
 sub remove_output_after_failure {
-    # The .log explains the failure, everything else of the run goes
-    &remove_old_output("dvi",grep { $_ ne "log" } @latex_aux_files);
+    # The .log explains the failure, everything else of the run goes,
+    # the .ps too: it holds the passwords like the .pdf
+    &remove_old_output("dvi","ps",grep { $_ ne "log" } @latex_aux_files);
 }
 
 
@@ -651,7 +656,6 @@ sub latex {
     my $ps_file="$sophomorix_config{'INI'}{'LATEX'}{'PRINT_PATH'}/$output_file_basename.ps";
     if (not -s $ps_file or not -r $ps_file){
         # ps2pdf would turn the missing input into an empty page
-        unlink $ps_file;
         &remove_output_after_failure;
         $build_error="dvips could not create $output_file_basename.ps";
         return;
