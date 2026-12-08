@@ -68,6 +68,7 @@ $Data::Dumper::Terse = 1;
             AD_ou_create
             AD_school_create
             AD_object_search
+            AD_class_group_exists
             AD_get_AD_for_repair
             AD_get_AD_for_check
             AD_get_AD_for_device
@@ -3824,15 +3825,18 @@ sub AD_user_move {
     # fetch the dn (where the object really is)
     my ($count,$dn,$rdn)=&AD_object_search($ldap,$root_dse,"user",$user);
     if ($count==0){
-        print "\nWARNING: $user not found in ldap, skipping\n\n";
-        next;
+        my $message="$user not found in ldap, not moved";
+        print "\nERROR: $message\n\n";
+        &Sophomorix::SophomorixBase::result_sophomorix_add($ref_sophomorix_result,"ERROR",-1,"",$message);
+        return 0;
     }
+    # A missing old group must not stop the move: the move is what repairs
+    # a user whose class group could never be created
     my ($count_group_old,
         $dn_group_old,
         $rdn_group_old)=&AD_object_search($ldap,$root_dse,"group",$group_old);
     if ($count_group_old==0){
-        print "\nWARNING: Group $group_old not found in ldap, skipping\n\n";
-        next;
+        print "\nWARNING: Group $group_old not found in ldap, moving $user anyway\n\n";
     }
     if($Conf::log_level>=1){
         print "\n";
@@ -3885,6 +3889,30 @@ sub AD_user_move {
                       sophomorix_config=>$ref_sophomorix_config,
                       sophomorix_result=>$ref_sophomorix_result,
                     });
+    # change nothing if the new group is not there
+    if (not &AD_class_group_exists($ldap,$root_dse,$group_new,$school_new)){
+        my $message="Group $group_new does not exist, $user not moved";
+        print "\nERROR: $message\n\n";
+        &Sophomorix::SophomorixBase::result_sophomorix_add($ref_sophomorix_result,"ERROR",-1,"",$message);
+        return 0;
+    }
+
+    # the files first: the user gets the new path only if they are there
+    my $home_moved=&AD_user_move_home({user=>$user,
+                                       root_dns=>$root_dns,
+                                       school_old=>$school_old,
+                                       school_new=>$school_new,
+                                       smb_rel_path_old=>$smb_rel_path_old,
+                                       smb_rel_path_new=>$smb_rel_path_new,
+                                       unix_home_old=>$unix_home_old,
+                                       unix_home_new=>$unix_home_new,
+                                       smb_admin_pass=>$smb_admin_pass,
+                                       sophomorix_config=>$ref_sophomorix_config,
+                                       sophomorix_result=>$ref_sophomorix_result,
+                                     });
+    if (not $home_moved){
+        return 0;
+    }
 
     # update user entry
     my $mesg = $ldap->modify( $dn,
@@ -3899,6 +3927,28 @@ sub AD_user_move {
                       }
                );
     &AD_debug_logdump($mesg,2,(caller(0))[3]);
+    if ($mesg->code){
+        # the files are at the new path already: back to where the user is
+        my $message="$user not moved: the AD refused the change (".$mesg->error.")";
+        print "\nERROR: $message\n\n";
+        &Sophomorix::SophomorixBase::result_sophomorix_add($ref_sophomorix_result,"ERROR",-1,"",$message);
+        my $home_back=&AD_user_move_home({user=>$user,
+                                          root_dns=>$root_dns,
+                                          school_old=>$school_new,
+                                          school_new=>$school_old,
+                                          smb_rel_path_old=>$smb_rel_path_new,
+                                          smb_rel_path_new=>$smb_rel_path_old,
+                                          unix_home_old=>$unix_home_new,
+                                          unix_home_new=>$unix_home_old,
+                                          smb_admin_pass=>$smb_admin_pass,
+                                          sophomorix_config=>$ref_sophomorix_config,
+                                          sophomorix_result=>$ref_sophomorix_result,
+                                        });
+        if (not $home_back){
+            print "\nERROR: the home of $user stays at $smb_rel_path_new, please move it back by hand\n\n";
+        }
+        return 0;
+    }
     print "Logging user move\n";
     my $update_log_string="\"GROUP:".$group_old."->".$group_new.",ROLE:".$role_old."->".$role_new."\"";
     &Sophomorix::SophomorixBase::log_user_update({sAMAccountName=>$user,
@@ -3914,16 +3964,18 @@ sub AD_user_move {
 
     # remove user from old group
     my ($count_oldclass,$dn_oldclass,$cn_oldclass,$info_oldclass)=&AD_object_search($ldap,$root_dse,"group",$group_old);
-    my @old_members_oldgroup = &AD_dn_fetch_multivalue($ldap,$root_dse,$dn_oldclass,"sophomorixMembers");
-    my @members_oldgroup = &Sophomorix::SophomorixBase::remove_from_list($user,@old_members_oldgroup);
-    my $members_oldgroup=join(",",@members_oldgroup);
-    &AD_group_update({ldap=>$ldap,
-                      root_dse=>$root_dse,
-                      dn=>$dn_oldclass,
-                      type=>"adminclass",
-                      members=>$members_oldgroup,
-                      sophomorix_config=>$ref_sophomorix_config,
-                    });
+    if ($count_oldclass > 0){
+        my @old_members_oldgroup = &AD_dn_fetch_multivalue($ldap,$root_dse,$dn_oldclass,"sophomorixMembers");
+        my @members_oldgroup = &Sophomorix::SophomorixBase::remove_from_list($user,@old_members_oldgroup);
+        my $members_oldgroup=join(",",@members_oldgroup);
+        &AD_group_update({ldap=>$ldap,
+                          root_dse=>$root_dse,
+                          dn=>$dn_oldclass,
+                          type=>"adminclass",
+                          members=>$members_oldgroup,
+                          sophomorix_config=>$ref_sophomorix_config,
+                        });
+    }
     # add user to new group 
     my ($count_newclass,$dn_newclass,$cn_newclass,$info_newclass)=&AD_object_search($ldap,$root_dse,"group",$group_new);
     my @old_members_newgroup = &AD_dn_fetch_multivalue($ldap,$root_dse,$dn_newclass,"sophomorixMembers");
@@ -3972,22 +4024,7 @@ sub AD_user_move {
     }
 
 
-    # move the home directory of the user
-    if ($school_old eq $school_new){
-        # this is on the same share
-        # smbclient ... rename (=move)
-        my $smbclient_command=$ref_sophomorix_config->{'INI'}{'EXECUTABLES'}{'SMBCLIENT'}.
-            " -U ".$DevelConf::sophomorix_file_admin."%'******'".
-            " //$root_dns/$school_old -c 'rename \"$smb_rel_path_old\" \"$smb_rel_path_new\"'";
-        &Sophomorix::SophomorixBase::smb_command($smbclient_command,$smb_admin_pass);
-    } else {
-        # this is dirty and works only if the shares are on the same server
-        # ????????????????????????????
-
-        my $mv="mv $unix_home_old $unix_home_new";
-        print "Moving Home: $mv\n";
-        system($mv);
-    }
+    # the home directory was moved above, by AD_user_move_home
 
     # fixing the acls on the new home
     if ($role_new eq "student"){
@@ -4013,6 +4050,7 @@ sub AD_user_move {
     }
     &Sophomorix::SophomorixBase::print_title("Moving user $user ($user_count),(end)");
     print "\n";
+    return 1;
 }
 
 
@@ -4425,6 +4463,151 @@ sub AD_create_school_groups {
         }
     }
 }
+
+
+sub AD_class_group_exists {
+    # 1 if a class group (adminclass, teacherclass, ...) of the school has
+    # this sAMAccountName, 0 else. A search by cn would also find a group
+    # whose cn is the name, but which is another group.
+    my ($ldap,$root_dse,$group,$school) = @_;
+    $school=&AD_get_schoolname($school);
+    my $mesg = $ldap->search(
+                      base   => $root_dse,
+                      scope => 'sub',
+                      filter => "(&(objectClass=group)(sAMAccountName=".escape_filter_value($group)."))",
+                      attr => ['sophomorixType','sophomorixSchoolname']
+                            );
+    &AD_debug_logdump($mesg,2,(caller(0))[3]);
+    return 0 if ($mesg->code!=0 or $mesg->count==0);
+    my ($entry)=$mesg->entries;
+    my $type=$entry->get_value('sophomorixType') // "";
+    my $group_school=$entry->get_value('sophomorixSchoolname') // "";
+    if ($type=~m/\A(adminclass|teacherclass|extraclass|staffclass|parentclass)\z/ and
+        $group_school eq $school){
+        return 1;
+    }
+    print "   * $group is a group of type '$type' in school '$group_school', not a class of $school\n";
+    return 0;
+}
+
+
+
+sub AD_smb_path_exists {
+    # 1 if the path exists on the share, 0 if it does not, -1 if smbclient
+    # could not tell (logon, connection, ...): a failed check must not be
+    # taken for a missing home
+    my ($root_dns,$share,$rel_path,$smb_admin_pass,$ref_sophomorix_config) = @_;
+    my $command=$ref_sophomorix_config->{'INI'}{'EXECUTABLES'}{'SMBCLIENT'}.
+        " -U ".$DevelConf::sophomorix_file_admin.
+        " //$root_dns/$share -c 'ls \"$rel_path\"' 2>&1";
+    # the password goes to the environment, not to the process list
+    local $ENV{'PASSWD'}=$smb_admin_pass;
+    my $out=`$command`;
+    if ($out=~m/NT_STATUS_(NO_SUCH_FILE|OBJECT_NAME_NOT_FOUND|OBJECT_PATH_NOT_FOUND)/){
+        return 0;
+    }
+    if ($? == 0 and not $out=~m/NT_STATUS_/){
+        return 1;
+    }
+    my ($status)=$out=~m/(NT_STATUS_\w+)/;
+    print "   * smbclient could not check //$root_dns/$share/$rel_path (".($status // "exit ".($? >> 8)).")\n";
+    return -1;
+}
+
+
+
+sub AD_user_move_home {
+    # Move the home before the user gets the new path: if the files can not
+    # be moved, nothing of the user is changed.
+    # returns 1 if the home is at the new path (or there is none to move)
+    my ($arg_ref) = @_;
+    my $user = $arg_ref->{user};
+    my $root_dns = $arg_ref->{root_dns};
+    my $school_old = $arg_ref->{school_old};
+    my $school_new = $arg_ref->{school_new};
+    my $smb_rel_path_old = $arg_ref->{smb_rel_path_old};
+    my $smb_rel_path_new = $arg_ref->{smb_rel_path_new};
+    my $unix_home_old = $arg_ref->{unix_home_old};
+    my $unix_home_new = $arg_ref->{unix_home_new};
+    my $smb_admin_pass = $arg_ref->{smb_admin_pass};
+    my $ref_sophomorix_config = $arg_ref->{sophomorix_config};
+    my $ref_sophomorix_result = $arg_ref->{sophomorix_result};
+
+    my $error="";
+    if ($school_old eq $school_new){
+        if ($smb_rel_path_old eq $smb_rel_path_new){
+            return 1;
+        }
+        # SMB is case insensitive: for 8A -> 8a the new path is the old home
+        my $case_only=(lc($smb_rel_path_old) eq lc($smb_rel_path_new));
+        my $old_exists=&AD_smb_path_exists($root_dns,$school_old,$smb_rel_path_old,$smb_admin_pass,$ref_sophomorix_config);
+        my $new_exists=$case_only ? 0 :
+            &AD_smb_path_exists($root_dns,$school_old,$smb_rel_path_new,$smb_admin_pass,$ref_sophomorix_config);
+        if ($old_exists==-1 or $new_exists==-1){
+            $error="the homes could not be checked on //$root_dns/$school_old";
+        } elsif ($new_exists){
+            $error="$smb_rel_path_new exists already on //$root_dns/$school_old";
+        } elsif (not $old_exists){
+            print "   * WARNING: $user has no home at $smb_rel_path_old, a new one is created\n";
+            return 1;
+        } else {
+            # this is on the same share
+            # smbclient ... rename (=move)
+            my $smbclient_command=$ref_sophomorix_config->{'INI'}{'EXECUTABLES'}{'SMBCLIENT'}.
+                " -U ".$DevelConf::sophomorix_file_admin."%'******'".
+                " //$root_dns/$school_old -c 'rename \"$smb_rel_path_old\" \"$smb_rel_path_new\"'";
+            &Sophomorix::SophomorixBase::smb_command($smbclient_command,$smb_admin_pass);
+            if (&AD_smb_path_exists($root_dns,$school_old,$smb_rel_path_new,$smb_admin_pass,$ref_sophomorix_config)!=1){
+                $error="$smb_rel_path_old could not be moved to $smb_rel_path_new on //$root_dns/$school_old";
+            }
+        }
+    } else {
+        # this works only if the shares are on the same server
+        if ($unix_home_old eq $unix_home_new){
+            return 1;
+        }
+        if (-e $unix_home_new){
+            $error="$unix_home_new exists already";
+        } elsif (not -e $unix_home_old){
+            print "   * WARNING: $user has no home at $unix_home_old, a new one is created\n";
+            return 1;
+        } else {
+            print "Moving Home: mv $unix_home_old $unix_home_new\n";
+            system("mv",$unix_home_old,$unix_home_new);
+            if ($? != 0 or not -e $unix_home_new){
+                $error="$unix_home_old could not be moved to $unix_home_new";
+            }
+        }
+    }
+    if ($error ne ""){
+        my $message="$user not moved: $error";
+        print "\nERROR: $message\n\n";
+        &Sophomorix::SophomorixBase::result_sophomorix_add($ref_sophomorix_result,"ERROR",-1,"",$message);
+        return 0;
+    }
+    return 1;
+}
+
+
+
+sub AD_sam_owner {
+    # returns "" if no object has this sAMAccountName,
+    # else the dn of the object that has it
+    my ($ldap,$root_dse,$sam) = @_;
+    my $mesg = $ldap->search(
+                      base   => $root_dse,
+                      scope => 'sub',
+                      filter => "(sAMAccountName=".escape_filter_value($sam).")",
+                      attr => ['sAMAccountName']
+                            );
+    &AD_debug_logdump($mesg,2,(caller(0))[3]);
+    if ($mesg->code==0 and $mesg->count > 0){
+        my ($entry,@entries) = $mesg->entries;
+        return $entry->dn();
+    }
+    return "";
+}
+
 
 
 sub AD_object_search {
@@ -5386,6 +5569,11 @@ sub AD_get_AD_for_check {
        }
 
        $AD{'FORBIDDEN'}{$sam}=$forbidden_warn;
+       if (not defined $type){
+           # not a sophomorix group: a class must not get this name
+           # (sAMAccountName is case insensitive)
+           $AD{'LOOKUP'}{'nongroup_BY_lc_sAMAccountName'}{lc($sam)}=$forbidden_warn;
+       }
        #print "$sam: $forbidden_warn\n";
     }
 
@@ -8562,6 +8750,7 @@ sub AD_group_create {
     my $ref_room_macs = $arg_ref->{sophomorixRoomMACs};
     my $ref_room_computers = $arg_ref->{sophomorixRoomComputers};
     my $ref_sophomorix_config = $arg_ref->{sophomorix_config};
+    my $ref_sophomorix_result = $arg_ref->{sophomorix_result};
 
     if (not defined $joinable){
         $joinable="FALSE";    
@@ -8631,7 +8820,32 @@ sub AD_group_create {
     }
 
     my ($count,$dn_exist,$cn_exist)=&AD_object_search($ldap,$root_dse,"group",$group);
+    if ($count>0){
+        # found by cn: it must also be the group with this sAMAccountName
+        my $sam_owner=&AD_sam_owner($ldap,$root_dse,$group);
+        if (lc($sam_owner) ne lc($dn_exist)){
+            my $message="Group $group cannot be used: $dn_exist has the cn $group, ".
+                        ($sam_owner eq "" ? "but another sAMAccountName" : "but $sam_owner has the sAMAccountName");
+            print "\nERROR: $message\n\n";
+            if (defined $ref_sophomorix_result){
+                &Sophomorix::SophomorixBase::result_sophomorix_add($ref_sophomorix_result,"ERROR",-1,"",$message);
+            }
+            return;
+        }
+    }
     if ($count==0){
+        # sAMAccountName is unique across users, groups and computers: if a
+        # user already has the name, the add fails and every later step
+        # (members, shares) would work on a group that is not there
+        my $sam_owner=&AD_sam_owner($ldap,$root_dse,$group);
+        if ($sam_owner ne ""){
+            my $message="Group $group cannot be created, the name is used by $sam_owner";
+            print "\nERROR: $message\n\n";
+            if (defined $ref_sophomorix_result){
+                &Sophomorix::SophomorixBase::result_sophomorix_add($ref_sophomorix_result,"ERROR",-1,"",$message);
+            }
+            return;
+        }
         # adding the group
         if (not defined $gidnumber_migrate){
             $gidnumber_migrate="---";
