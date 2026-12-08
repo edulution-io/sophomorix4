@@ -70,6 +70,11 @@ use File::Basename qw( basename
 my @arguments = @ARGV;
 
 my $dev_null="1>/dev/null 2>/dev/null";
+
+# Files LaTeX writes next to the .tex, also with custom templates
+my @latex_aux_files=("log","aux","toc","out","lof","lot","nav","snm","vrb","idx","ilg","ind",
+                     "bbl","blg","bcf","run.xml","fls","fdb_latexmk","synctex.gz","xdv");
+
 my $json=0;
 
 $Conf::log_level=1;
@@ -129,6 +134,25 @@ if($Conf::log_level>=3){
 my %sophomorix_result=&result_sophomorix_init("sophomorix-check");
 # Prüfen, ob Optionen erkannt wurden, sonst Abbruch
 &check_options($testopt,\%sophomorix_result,$json);
+
+# Names only: they become file names in PRINT_PATH and parts of the LaTeX
+# and smbclient commands. Classes and users are not checked here: they must
+# exist in the AD, where CLASSNAME_MAP can give a class any name, and the
+# file name is derived from them below.
+foreach my $name ($school, $caller, $caller_copy, $project){
+    if (defined $name and $name ne "" and not $name=~m/\A[A-Za-z0-9_][A-Za-z0-9._-]*\z/){
+        print "\nERROR: invalid name '$name' (allowed: A-Z a-z 0-9 . _ -)\n\n";
+        exit 88;
+    }
+}
+# '5a,' or ',' would select nothing, or less than asked for
+foreach my $list ([$class,"class"], [$user,"user"]){
+    my ($value,$option)=@{ $list };
+    if (defined $value and $value ne "" and grep { $_ eq "" } split(/,/,$value,-1)){
+        print "\nERROR: empty name in --$option '$value'\n\n";
+        exit 88;
+    }
+}
 
 # Reading Configuration
 my ($ldap,$root_dse) = &AD_bind_admin(\@arguments,\%sophomorix_result,$json);
@@ -300,7 +324,13 @@ if ($caller_copy ne ""){
     $caller_filename_part="-"."$caller_copy";
 }
 
-# assemble file basename
+# assemble file basename: a class can have any name (CLASSNAME_MAP).
+# Known limit, like #13: this is not unique, 'a b' and 'a_b' both become
+# a_b, and a class called user, add or multiclass shares the name of those
+# runs; with the same caller one run then replaces the files of the other.
+# Changing the names would change the files teachers get.
+$class_filename_part=~s/[^A-Za-z0-9._-]/_/g;
+$class_filename_part=~s/\A[.-]/_/;
 $output_file_basename="$class_filename_part"."$caller_filename_part";
 
 # template num options
@@ -431,7 +461,6 @@ if ($class eq "" and $user eq "" and not defined $back_in_time){
 
 } elsif ($class ne ""){
     # --class <class1><class2>,...one ore commaseperated class/classes are given
-    &open_output_files($output_file_basename);
 
     # create classlist
     my %classes_seen=();
@@ -454,6 +483,9 @@ if ($class eq "" and $user eq "" and not defined $back_in_time){
 
     @classlist = sort @classlist;
 
+    # only now: an unknown class must not leave files behind
+    &open_output_files($output_file_basename);
+
     foreach my $class_item (@classlist){
 	print "   * Creating datablock for $class_item\n";
         $ref_printlist=$ref_AD_printdata->{'LIST_BY_sophomorixAdminClass'}{$class_item};
@@ -469,7 +501,6 @@ if ($class eq "" and $user eq "" and not defined $back_in_time){
 
 } elsif ($user ne ""){
     # --user <user1><user2>,... are given
-    &open_output_files($output_file_basename);
 
     # create userlist
     my %printdata=();
@@ -484,6 +515,9 @@ if ($class eq "" and $user eq "" and not defined $back_in_time){
                      \@arguments,\%sophomorix_result,\%sophomorix_config,$json);
         }
     }
+
+    # only now: an unknown user must not leave files behind
+    &open_output_files($output_file_basename);
 
     $ref_printlist=$printdata{'LIST'};
     $latex_datablock=&latex_datablock_from_list($class,$ref_printlist);
@@ -570,8 +604,17 @@ sub remove_old_output {
 
 
 
+sub remove_output_after_failure {
+    # The .log explains the failure, everything else of the run goes,
+    # the .ps too: it holds the passwords like the .pdf
+    &remove_old_output("dvi","ps",grep { $_ ne "log" } @latex_aux_files);
+}
+
+
+
 sub pdflatex {
-    &remove_old_output("pdf");
+    # an old .ps or .dvi of a latex run would be copied with --caller-copy
+    &remove_old_output("dvi","ps","pdf",@latex_aux_files);
     &print_title("pdflatex is creating $output_file_basename.pdf");
     my $pdflatex_command="cd $sophomorix_config{'INI'}{'LATEX'}{'PRINT_PATH'}; ".
 	                 "$sophomorix_config{'INI'}{'LATEX'}{'BIN_PDFLATEX'} ".$output_file_basename.".tex ".$dev_null;
@@ -580,15 +623,13 @@ sub pdflatex {
     system($pdflatex_command); # 2x, to create table of contents correctly
     if (not -s "$sophomorix_config{'INI'}{'LATEX'}{'PRINT_PATH'}/$output_file_basename.pdf"){
         unlink "$sophomorix_config{'INI'}{'LATEX'}{'PRINT_PATH'}/$output_file_basename.pdf";
+        &remove_output_after_failure;
         $build_error="pdflatex could not create $output_file_basename.pdf";
         return;
     }
 
     # clean up
-    system("rm -f $sophomorix_config{'INI'}{'LATEX'}{'PRINT_PATH'}/$output_file_basename.log $dev_null");
-    system("rm -f $sophomorix_config{'INI'}{'LATEX'}{'PRINT_PATH'}/$output_file_basename.toc $dev_null");
-    system("rm -f $sophomorix_config{'INI'}{'LATEX'}{'PRINT_PATH'}/$output_file_basename.aux $dev_null");
-    system("rm -f $sophomorix_config{'INI'}{'LATEX'}{'PRINT_PATH'}/$output_file_basename.out $dev_null");
+    &remove_old_output(@latex_aux_files);
 
     &print_title("TEX-RESULT: $sophomorix_config{'INI'}{'LATEX'}{'PRINT_PATH'}/$output_file_basename.tex");
     &print_title("PDF-RESULT: $sophomorix_config{'INI'}{'LATEX'}{'PRINT_PATH'}/$output_file_basename.pdf");
@@ -597,7 +638,7 @@ sub pdflatex {
 
 
 sub latex {
-    &remove_old_output("dvi","ps","pdf");
+    &remove_old_output("dvi","ps","pdf",@latex_aux_files);
     &print_title("Processing $sophomorix_config{'INI'}{'LATEX'}{'PRINT_PATH'}/$output_file_basename.tex");
     &print_title("latex is creating $output_file_basename.dvi");
     # PS aus $output_file_basename.tex erzeugen
@@ -615,6 +656,7 @@ sub latex {
     my $ps_file="$sophomorix_config{'INI'}{'LATEX'}{'PRINT_PATH'}/$output_file_basename.ps";
     if (not -s $ps_file or not -r $ps_file){
         # ps2pdf would turn the missing input into an empty page
+        &remove_output_after_failure;
         $build_error="dvips could not create $output_file_basename.ps";
         return;
     }
@@ -645,16 +687,13 @@ sub latex {
     my $pdf_file="$sophomorix_config{'INI'}{'LATEX'}{'PRINT_PATH'}/$output_file_basename.pdf";
     if ($pipe_status != 0 or not defined $ps2pdf_status or $ps2pdf_status ne "0" or -z $pdf_file){
         unlink $pdf_file;
+        &remove_output_after_failure;
         $build_error="ps2pdf could not convert $output_file_basename.ps (exit status: $ps2pdf_status)";
         return;
     }
 
     # clean up
-    system("rm -f $sophomorix_config{'INI'}{'LATEX'}{'PRINT_PATH'}/$output_file_basename.log $dev_null");
-    system("rm -f $sophomorix_config{'INI'}{'LATEX'}{'PRINT_PATH'}/$output_file_basename.toc $dev_null");
-    system("rm -f $sophomorix_config{'INI'}{'LATEX'}{'PRINT_PATH'}/$output_file_basename.aux $dev_null");
-    system("rm -f $sophomorix_config{'INI'}{'LATEX'}{'PRINT_PATH'}/$output_file_basename.out $dev_null");
-    system("rm -f $sophomorix_config{'INI'}{'LATEX'}{'PRINT_PATH'}/$output_file_basename.dvi $dev_null");
+    &remove_old_output(@latex_aux_files,"dvi");
 
     &print_title("TEX-RESULT: $sophomorix_config{'INI'}{'LATEX'}{'PRINT_PATH'}/$output_file_basename.tex");
     &print_title("PS-RESULT:  $sophomorix_config{'INI'}{'LATEX'}{'PRINT_PATH'}/$output_file_basename.ps");
@@ -670,8 +709,8 @@ sub build_results {
         # higher quality
         &latex;
     } elsif ($command eq "none"){
-        # --caller-copy copies every file of the basename
-        &remove_old_output("tex","dvi","ps","pdf","log","aux","toc","out");
+        # --caller-copy copies the files output_files() lists, old ones included
+        &remove_old_output("tex","dvi","ps","pdf",@latex_aux_files);
         &print_title("No PDF is created (--command none)");
     } else {
         print "\nI do not know how to process the file ($command ?)\n\n";
@@ -681,6 +720,9 @@ sub build_results {
 
 
 sub output_files {
+    # Known limit (#13): <class>-<caller> plus a suffix like -unix.csv can be
+    # the name of another run if a caller or class contains a -, e.g. caller
+    # bz-unix. Changing the names would change the files teachers get.
     # The files of this run by name: a pattern like <basename>* would also
     # match the files of another caller, e.g. 10a-bz2.pdf for 10a-bz
     my @files=();
