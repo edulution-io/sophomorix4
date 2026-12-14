@@ -1,3 +1,24 @@
+sophomorix4 (1:7.4.9~edu) lmn74; urgency=medium
+
+  * [security] Commands are hardened against untrusted values from
+    devices.csv and school.conf, the administrator password is passed
+    through the environment instead of the command line.
+  * [check] A class named like an existing user or other AD object is
+    refused (exit code 1); new logins can no longer take the name of a new
+    class.
+  * [update] A class change moves the home first and only changes the user
+    if that worked; a user whose class group was missing is repaired by the
+    next class change. Users that could not be added or moved stay in the
+    queues.
+  * [print] Names are checked, empty list entries refused, mapped class
+    names (CLASSNAME_MAP) print again, all LaTeX auxiliary files are
+    removed, only the files of this run are copied with --caller-copy.
+  * [print] Password lists are converted to PDF through pipes (AppArmor of
+    gs on Ubuntu 26.04).
+  * Depends on cm-super, without it pdflatex can not create the PDF.
+
+ -- Lukas Lukic-Spitznagel <lukas.spitznagel@netzint.de>  Mon, 14 Dec 2026 12:43:03 +0100
+
 sophomorix4 (1:7.4.8~edu) lmn74; urgency=high
 
   * Merge upstream 7.4.8 (security release). Upstream notes:
