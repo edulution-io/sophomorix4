@@ -4151,6 +4151,11 @@ sub AD_school_create {
         #print Dumper ($ref_sophomorix_config->{'RUNTIME'});
     }
     $school=&AD_get_schoolname($school);
+    # the name is used in shell commands below
+    if ($school!~m/\A[A-Za-z0-9_\x{80}-\x{10FFFF}][A-Za-z0-9_.\x{80}-\x{10FFFF}-]*\z/){
+        print "\nERROR: Invalid school name\n\n";
+        exit 88;
+    }
 
     print "\n";
     &Sophomorix::SophomorixBase::print_title("Testing smb shares ...");
